@@ -127,8 +127,9 @@ class BluetoothTransport:
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"[Bluetooth] Couldn't look up the earbuds: {exc}")
             return
-        if mac := re.search(r"[0-9A-Fa-f]{12}", output):
-            self.target_mac = ":".join(re.findall("..", mac.group().upper()))
+        # Only the device itself: the ids of its services have 12 other hex digits in them.
+        if mac := re.search(r"BTHENUM\\DEV_([0-9A-F]{12})", output, re.IGNORECASE):
+            self.target_mac = ":".join(re.findall("..", mac.group(1).upper()))
         if port := re.search(r"COM\d+", output):
             self.com_port = port.group()
         if mac or port:
