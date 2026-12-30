@@ -17,6 +17,7 @@ from buds_protocol import ANCMode, BudsProtocol
 AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM = 32, 1, 3
 SOL_SOCKET, SO_SNDTIMEO, SO_RCVTIMEO = 0xFFFF, 0x1005, 0x1006
 WSAEWOULDBLOCK, WSAETIMEDOUT = 10035, 10060
+NOT_AN_ADDRESS = "00:80:5F:9B:34:FB"  # version 3.0.0 could save this end of every service id
 CONTROL_SERVICE = uuid.UUID("0000079A-D102-11E1-9B23-00025B00A5A5")
 
 FILE = "earbuds.json"  # where they were last found, for when Windows can't be asked
@@ -69,6 +70,8 @@ class BluetoothTransport:
     def __init__(self):
         last = settings.load(FILE)
         self.target_mac: str | None = last.get("address")
+        if self.target_mac == NOT_AN_ADDRESS:
+            self.target_mac = None
         self.com_port: str | None = last.get("port")
         self.protocol = BudsProtocol()
 
@@ -247,6 +250,8 @@ class BluetoothTransport:
                 if linked and not was_linked:  # they have just arrived
                     next_retry, retry_after = 0.0, 0
                 if time.monotonic() >= next_retry:
+                    if not self.target_mac:  # Bluetooth may have been off until now
+                        self.auto_detect_device()
                     if self.connect():
                         looks = retry_after = 0
                     else:
