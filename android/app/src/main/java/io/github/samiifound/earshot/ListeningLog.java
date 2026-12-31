@@ -44,6 +44,8 @@ final class ListeningLog {
     ListeningLog(Store store) {
         this.store = store;
         for (String line : store.load().split("\n")) {
+            // Android adds spaces to saved text that ends with a line break.
+            if (line.trim().isEmpty()) continue;
             String[] words = line.split(" ");
             if (line.startsWith(WORN)) {
                 readWorn(words);
