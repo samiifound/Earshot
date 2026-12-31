@@ -17,6 +17,7 @@ from buds_protocol import ANCMode, BudsProtocol
 AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM = 32, 1, 3
 SOL_SOCKET, SO_SNDTIMEO, SO_RCVTIMEO = 0xFFFF, 0x1005, 0x1006
 WSAEWOULDBLOCK, WSAETIMEDOUT = 10035, 10060
+NOT_AN_ADDRESS = "00:80:5F:9B:34:FB"  # version 3.0.0 could save this end of every service id
 CONTROL_SERVICE = uuid.UUID("0000079A-D102-11E1-9B23-00025B00A5A5")
 
 FILE = "earbuds.json"  # where they were last found, for when Windows can't be asked
@@ -69,6 +70,8 @@ class BluetoothTransport:
     def __init__(self):
         last = settings.load(FILE)
         self.target_mac: str | None = last.get("address")
+        if self.target_mac == NOT_AN_ADDRESS:
+            self.target_mac = None
         self.com_port: str | None = last.get("port")
         self.protocol = BudsProtocol()
 
@@ -127,8 +130,9 @@ class BluetoothTransport:
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"[Bluetooth] Couldn't look up the earbuds: {exc}")
             return
-        if mac := re.search(r"[0-9A-Fa-f]{12}", output):
-            self.target_mac = ":".join(re.findall("..", mac.group().upper()))
+        # Only the device itself: the ids of its services have 12 other hex digits in them.
+        if mac := re.search(r"BTHENUM\\DEV_([0-9A-F]{12})", output, re.IGNORECASE):
+            self.target_mac = ":".join(re.findall("..", mac.group(1).upper()))
         if port := re.search(r"COM\d+", output):
             self.com_port = port.group()
         if mac or port:
@@ -246,6 +250,8 @@ class BluetoothTransport:
                 if linked and not was_linked:  # they have just arrived
                     next_retry, retry_after = 0.0, 0
                 if time.monotonic() >= next_retry:
+                    if not self.target_mac:  # Bluetooth may have been off until now
+                        self.auto_detect_device()
                     if self.connect():
                         looks = retry_after = 0
                     else:
