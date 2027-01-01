@@ -46,7 +46,15 @@ enum Feature: String, CaseIterable {
     }
 }
 
-/// What models.py and features.py know. build.sh writes it to models.json.
+/// How a model looks in 3D. The scene is JSON for buds3d.js.
+struct Look: Decodable, Equatable {
+    struct Color: Decodable, Equatable { let id, name: String }
+    let id, match, scene: String
+    let products: [String]
+    let colors: [Color]
+}
+
+/// What models.py, features.py and models/models.json know. build.sh writes it to models.json.
 struct Models: Decodable {
     struct Noise: Decodable {
         let write: [String: Int]
@@ -56,13 +64,23 @@ struct Models: Decodable {
     let features: [String: [String]]
     let realmeNoise: [String: Int]
     let patterns: [String: String]
+    let looks: [Look]
 
     static func load(_ url: URL) throws -> Models {
         try JSONDecoder().decode(Models.self, from: Data(contentsOf: url))
     }
 
-    private func has(_ name: String, _ pattern: String) -> Bool {
-        name.range(of: patterns[pattern]!, options: [.regularExpression, .caseInsensitive]) != nil
+    private func matches(_ name: String, _ regex: String) -> Bool {
+        name.range(of: regex, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func has(_ name: String, _ pattern: String) -> Bool { matches(name, patterns[pattern]!) }
+
+    /// By name, or by product number for earbuds that someone has renamed, or else plain ones.
+    func look(_ name: String, _ product: String?) -> Look? {
+        looks.first { matches(name, $0.match) }
+            ?? looks.first { $0.products.contains(product ?? "") }
+            ?? looks.first { $0.id == "plain" }
     }
 
     func supports(_ name: String) -> Bool {

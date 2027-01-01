@@ -58,6 +58,7 @@
   };
 
   const VERTEX = `
+    invariant gl_Position; // or some graphics chips leave holes between the two passes of drawParts
     attribute vec3 position, normal;
     attribute vec2 extra; // shade from nearby parts, material
     uniform mat3 turn;

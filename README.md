@@ -121,12 +121,14 @@ python -m PyInstaller --noconfirm Earshot.spec
 python -m PyInstaller --noconfirm "Earshot Setup.spec"
 ```
 
-**Mac:** a menu bar app with the battery, noise control and the main switches. You need macOS 14, Python 3 and the Xcode command line tools.
+**Mac:** a menu bar app with the battery, your buds in 3D, noise control and the main switches. You need macOS 14, Python 3 and the Xcode command line tools.
 
 ```bash
 mac/build.sh
 open dist/Earshot.app
 ```
+
+<img src="docs/mac.png" width="640" alt="The Mac panel while it opens, and once the earbuds are out of their case">
 
 **Android:** open the `android` folder in Android Studio and press Run. Android only installs an update that is signed with the same key as the app already on the phone, so your own build can't replace the one from a release. Uninstall that one first.
 
@@ -161,6 +163,19 @@ open dist/Earshot.app
 | `uninstaller.py` | The uninstaller |
 | `installation.py` | Where the app lives on a PC, for both of them |
 | `icon_gen.py`, `version_resource.py` | Draws the icons, and puts the version into the files that are built |
+
+</details>
+
+<details>
+<summary>Mac</summary>
+
+| File | What it does |
+| --- | --- |
+| `mac/App.swift`, `mac/Panel.swift` | The menu bar item, and its panel |
+| `mac/Buds.swift` | The connection to the earbuds and its messages |
+| `mac/Models.swift` | What each model can do, from what `build.sh` takes out of `models.py`, `features.py` and `models` |
+| `mac/Stage.swift`, `mac/buds.html` | The earbuds in 3D, drawn by `ui/web/js/buds3d.js` |
+| `mac/build.sh`, `mac/check.swift` | Makes the app, and checks it against real messages |
 
 </details>
 

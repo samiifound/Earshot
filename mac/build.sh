@@ -6,12 +6,32 @@ version=$(sed -n 's/VERSION = "\(.*\)"/\1/p' version.py)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 app="$work/Earshot.app/Contents"
-mkdir -p "$app/MacOS" "$app/Resources" "$work/icon.iconset" dist
+web="$app/Resources/web"
+mkdir -p "$app/MacOS" "$web/js" "$web/models" "$work/icon.iconset" dist
+cp mac/buds.html ui/web/{buds,case}.bin "$web"
+cp ui/web/js/{state,motion,buds3d}.js "$web/js"
+cp models/*.bin "$web/models"
 
 python3 -B - > "$app/Resources/models.json" <<'PY'
 import json
 import models
 from buds_protocol import ANCMode
+
+AIR_7 = {"grey": "Slate Grey", "gold": "Ivory Gold", "purple": "Lavender Purple", "green": "Moss Green"}  # color.js
+
+def look(id, model):
+    colors = {key: color["name"] for key, color in model["colors"].items()} if "colors" in model else AIR_7
+    drawn = {key: value for key, value in model.items() if key not in ("match", "products", "colors", "tints", "title")}
+    if "files" in model:
+        drawn["files"] = [f"models/{file['name']}" for file in model["files"]]
+    return {
+        "id": id, "match": model["match"], "products": model.get("products", []),
+        "colors": [{"id": key, "name": name} for key, name in colors.items()],
+        "scene": json.dumps({"id": id, **drawn}),
+    }
+
+with open("models/models.json", encoding="utf-8") as file:
+    catalog = json.load(file)
 print(json.dumps({
     "noise": {id: {"write": t.write, "read": t.read} for id, t in models.NOISE_TABLES.items()},
     "features": {id: sorted(names) for id, names in models.FEATURES.items()},
@@ -21,6 +41,7 @@ print(json.dumps({
         "otherNoise": models.OTHER_NOISE.pattern, "oneLevel": models.ONE_LEVEL.pattern,
         "noSmart": models.NO_SMART.pattern,
     },
+    "looks": [look(id, model) for id, model in catalog.items()],
 }))
 PY
 
@@ -53,7 +74,7 @@ PLIST
 target="$(uname -m)-apple-macos14.0"
 swiftc -swift-version 5 -target "$target" mac/{Models,Buds,check}.swift -parse-as-library -o "$work/check" &
 checking=$!
-swiftc -O -swift-version 5 -target "$target" mac/{Models,Buds,Panel,App}.swift -parse-as-library -o "$app/MacOS/Earshot"
+swiftc -O -swift-version 5 -target "$target" mac/{Models,Buds,Stage,Panel,App}.swift -parse-as-library -o "$app/MacOS/Earshot"
 wait $checking
 "$work/check" "$app/Resources/models.json"
 

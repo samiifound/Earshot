@@ -61,9 +61,15 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private(set) var switches: [Feature: Bool] = [:]
     private(set) var note: String?
     private(set) var lastLevel = Mode.max
+    private(set) var look: Look?
+    /// The buds only report a number for it that isn't known for most models, so the owner picks.
+    var color = "" {
+        didSet { if let look, color != oldValue { UserDefaults.standard.set(color, forKey: "color.\(look.id)") } }
+    }
 
     @ObservationIgnored private let models: Models
     private var product: String?
+    @ObservationIgnored private var before: Mode?  // to go back to if they refuse
     @ObservationIgnored private var device: IOBluetoothDevice?
     @ObservationIgnored private var channel: IOBluetoothRFCOMMChannel?
     @ObservationIgnored private var connecting = false
@@ -141,6 +147,7 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         if found.name != name { product = nil }
         name = found.name
         device = found
+        identify()
 
         var ids = [IOBluetoothSDPUUID(bytes: Self.control, length: 16)]
         if models.usesSerial(found.name ?? "") { ids.append(IOBluetoothSDPUUID(uuid16: 0x1101)) }
@@ -155,6 +162,14 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         let status = found.openRFCOMMChannelAsync(&opening, withChannelID: id, delegate: self)
         channel = opening
         if status != kIOReturnSuccess { drop() }
+    }
+
+    private func identify() {
+        let found = models.look(name ?? "", product)
+        guard found != look, let found else { return }
+        let picked = UserDefaults.standard.string(forKey: "color.\(found.id)")
+        look = found
+        color = (found.colors.first { $0.id == picked } ?? found.colors[0]).id
     }
 
     private func drop() {
@@ -237,18 +252,20 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
             let id = data[1...3].reversed().map { String(format: "%02X", $0) }.joined()
             if id != product {
                 product = id
+                identify()
                 askSwitches()
                 ask(0x010C, [1, 1])  // the number decides how the noise mode is read
             }
         case 0x8106 where ok: readBattery(data.dropFirst(2))
         case 0x8109 where ok: readPlaces(data.dropFirst(2))
-        case 0x810C where ok: readNoise(data.dropFirst())
+        case 0x810C where ok: readNoise(data.dropFirst(), announced: false)
         case 0x810D where ok:
             for (code, value) in pairs(data.dropFirst(2)) {
                 if let feature = Feature.allCases.first(where: { $0.code == code }) { switches[feature] = value != 0 }
             }
         case 0x8404:
             note = ok ? nil : "Put an earbud in to change noise control."
+            if !ok { mode = before }
             ask(0x010C, [1, 1])  // they may choose another level themselves
         case 0x8403:
             note = ok ? nil : "Your earbuds didn't accept that."
@@ -257,7 +274,7 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
             switch data.first {
             case 1: readBattery(data.dropFirst(2))
             case 2: readPlaces(data.dropFirst(2))
-            case 3: readNoise(data.dropFirst())
+            case 3: readNoise(data.dropFirst(), announced: true)
             default: break
             }
         default: break
@@ -290,10 +307,12 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         }
     }
 
-    private func readNoise(_ data: ArraySlice<UInt8>) {
+    private func readNoise(_ data: ArraySlice<UInt8>, announced: Bool) {
         guard data.starts(with: [1, 1]) else { return }
         let bits = data.dropFirst(2).prefix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
         guard let found = models.mode(bits, product) else { return }
+        // On Smart they answer with the level it has picked, and then announce Smart itself.
+        if !announced, mode == .smart, found.cancels { return }
         mode = found
         if found.cancels { lastLevel = found }
     }
@@ -303,6 +322,7 @@ final class Buds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     func set(_ wanted: Mode) {
         let wanted = wanted.cancels && !levels.contains(wanted) ? .max : wanted
         guard connected, let payload = models.payload(wanted, product) else { return }
+        before = mode
         mode = wanted
         if wanted.cancels { lastLevel = wanted }
         ask(0x0404, payload)

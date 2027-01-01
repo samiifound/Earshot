@@ -11,12 +11,22 @@ extension Color {
 }
 
 struct Panel: View {
-    let buds: Buds
+    @Bindable var buds: Buds
+    @State private var open = false
+    @AppStorage("animate") private var animate = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            header
+            header.zIndex(1)
             if buds.connected {
+                // Only while the panel is open, so it opens with the animation and costs nothing later.
+                if let look = buds.look {
+                    Group { if open { Stage(buds: buds, look: look) } else { Color.clear } }
+                        .frame(height: 180)
+                        // Edge to edge and up behind the name, so rising buds have room.
+                        .padding(EdgeInsets(top: -40, leading: -16, bottom: -6, trailing: -16))
+                }
                 VStack(spacing: 10) {
                     Lane(name: "Left", buds: buds, part: .left)
                     Lane(name: "Right", buds: buds, part: .right)
@@ -31,7 +41,11 @@ struct Panel: View {
         }
         .padding(16)
         .frame(width: 304)
-        .onAppear { buds.refresh() }
+        .onAppear {
+            open = true
+            buds.refresh()
+        }
+        .onDisappear { open = false }
     }
 
     private var header: some View {
@@ -45,6 +59,13 @@ struct Panel: View {
             }
             Spacer()
             Menu {
+                if let colors = buds.look?.colors, colors.count > 1 {
+                    Picker("Colour", selection: $buds.color) {
+                        ForEach(colors, id: \.id) { Text($0.name) }
+                    }
+                    .pickerStyle(.menu)
+                }
+                if still { Toggle("Play 3D animation", isOn: $animate) }
                 LoginToggle()
                 Divider()
                 Button("Quit Earshot") {

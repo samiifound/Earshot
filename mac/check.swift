@@ -24,6 +24,16 @@ enum Check {
         receive("aa0b00000d8101040000011d00")
         precondition(buds.features == [.gameMode, .spatialAudio, .bassBoost, .inEar])
         precondition(buds.switches[.inEar] == true && buds.switches[.gameMode] == false)
+        // Smart is announced; the answer to a question is the level it has picked
+        func noise(_ command: Int, _ payload: [UInt8]) { buds.handle(Frame(command: command, payload: payload)) }
+        noise(0x810C, [0, 1, 1, 0x40])
+        precondition(buds.mode == .mild)
+        noise(0x0204, [3, 1, 1, 0x80])
+        noise(0x0204, [3, 4, 1, 0x40])
+        noise(0x810C, [0, 1, 1, 0x40])
+        precondition(buds.mode == .smart)
+        noise(0x810C, [0, 1, 1, 0x01])
+        precondition(buds.mode == .off)
         receive("aa0f00000402c508000103013202a80300")  // the right one starts charging
         precondition(buds.isCharging(.right) && !buds.isCharging(.left))
 
@@ -41,6 +51,12 @@ enum Check {
         precondition(models.payload(.smart, "062414") == nil)
         precondition(models.levels("OnePlus Something Buds", nil).isEmpty)
         precondition(models.supports("realme Buds Air 7") && !models.supports("CMF Headphone Pro"))
+
+        // Every model has a drawing and a colour; unknown ones get the plain one
+        precondition(models.look("OnePlus Nord Buds 3 Pro", nil)?.id == "nord3pro")
+        precondition(models.look("Renamed", "064414")?.id == "nord3pro")
+        precondition(models.look("Something else", nil)?.id == "plain")
+        precondition(models.looks.allSatisfy { !$0.colors.isEmpty })
         print("Checks passed")
     }
 }
