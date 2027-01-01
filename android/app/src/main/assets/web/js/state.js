@@ -31,7 +31,22 @@ window.BudsApp = (() => {
     page: "home",
     connected: false,
     missing: null, // what stops the app from connecting; see missing() in EarshotApp.java
-    deviceName: "realme Buds Air 7",
+    deviceName: "Your earbuds",
+    // Which earbuds these are, and what they have reported; see model.js.
+    model: {
+      name: null,
+      known: true,
+      levels: ["ANC_MILD", "ANC_MODERATE", "ANC_MAX", "ANC_SMART"],
+      has: null,
+      listed: [], // what this model should have, even if the buds haven't mentioned it
+      codec: "LHDC", // what high-definition audio stands for
+      extras: [], // see experimental.js
+      trying: [],
+      offer: [],
+      refused: [],
+      touches: null, // what each touch can do, if that is known
+      refusedTouches: {}, // actions a touch didn't take; null if it doesn't work at all
+    },
     ancMode: "OFF",
     lastAncLevel: "ANC_MAX",
     battery: {
@@ -41,6 +56,8 @@ window.BudsApp = (() => {
       charging_left: false,
       charging_right: false,
       charging_case: false,
+      docked_left: false, // in the case, whether or not they say that they are charging
+      docked_right: false,
     },
     batteryEstimate: { left: null, right: null }, // minutes
     gestures: {}, // empty until the buds have reported them
@@ -61,14 +78,17 @@ window.BudsApp = (() => {
     firmware: {}, // version of the left and right earbud and the case
     colorId: null, // the colour the buds report, as a number
     budColor: null, // the colour picked in the app; see color.js
+    budLook: null, // other earbuds to show, such as { name, color }; see looks.js
     eqPreset: "Balanced",
     eqGains: [0, 0, 0, 0, 0, 0],
     eqCustomGains: null,
+    eqOwn: [], // the presets someone saved: { name, gains }
     eqOnBuds: false, // the buds do the work instead of this phone
     eqWaiting: false, // changed while they were away
     hearing: null, // the gains for each ear; see hearing.js
     hearingOn: false,
     sync: { code: null, name: null, time: null, live: false, waiting: false },
+    hintsSeen: null, // the names of the hints that have been shown; see hints.js
     welcomed: true, // false until someone has seen the introduction
     reminder: true,
     reminderHour: 21,
@@ -94,7 +114,9 @@ window.BudsApp = (() => {
     0x04: "Voice Assistant",
     0x05: "Previous track",
     0x06: "Next track",
+    0x07: "Volume",
     0x08: "Switch noise control modes",
+    0x0a: "Previous or next track",
     0x0b: "Volume up",
     0x0c: "Volume down",
     0x0d: "Switch device",
@@ -104,11 +126,14 @@ window.BudsApp = (() => {
     0x1f: "AI assistant",
   };
 
-  // What the Buds Air 7 accepts for each gesture
+  // For models that nothing is known about; see Touches.java.
   const GESTURE_OPTIONS = {
+    single: [0x01, 0x06, 0x05, 0x04, 0x00],
     double: [0x01, 0x06, 0x05, 0x04, 0x00],
     triple: [0x06, 0x05, 0x0b, 0x0c, 0x04, 0x11, 0x00],
     hold: [0x08, 0x04, 0x11, 0x00],
+    slide: [0x07, 0x0a, 0x00],
+    long: [0x0b, 0x0c, 0x0d, 0x00],
   };
   const ANC_CYCLE_BITS = [
     { bit: 1, label: "Off" },
@@ -147,9 +172,19 @@ window.BudsApp = (() => {
     });
   }
 
+  // How to draw a model of earbuds that didn't come with the app, or null. See ModelFiles.java.
+  const findModel = (name, product) =>
+    fetch(`models/find?${new URLSearchParams({ name, product: product ?? "" })}`).then((answer) =>
+      answer.json(),
+    );
+  /** Every model there is a drawing of: its name, and a tint for each of its colours. */
+  const listModels = () => fetch("models/list").then((answer) => answer.json());
+
   return {
     $,
     api,
+    findModel,
+    listModels,
     prefersReducedMotion,
     state,
     GESTURE_LABELS,

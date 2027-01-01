@@ -18,6 +18,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -25,6 +26,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.format.DateFormat;
 import android.util.Log;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -37,6 +41,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -50,9 +57,12 @@ import org.json.JSONObject;
 public class EarshotApp extends Application implements Link.Listener {
     static final String STATUS_CHANNEL = "status";
     static final String ALERT_CHANNEL = "alerts";
+    private static final String UPDATE_CHANNEL = "updates";
     private static final int ALERT_LOW = 2;
     private static final int ALERT_AWAY = 3;
     private static final int ALERT_CHARGE = 4;
+    private static final int ALERT_UPDATE = 5;
+    private static final int DOES_NOT_KNOW = 1; // to a setting the buds don't have
     private static final int VERY_LOW = 10;
     private static final long AWAY_AFTER = 15000;
     // The buds report a changed level themselves. This is only in case that got lost.
@@ -83,6 +93,9 @@ public class EarshotApp extends Application implements Link.Listener {
     private final Equalizer equalizer = new Equalizer();
     private SharedPreferences saved;
     private String crashReport; // null once it has been dealt with
+    private boolean startCrashed; // the last time, or this time
+    private boolean broken; // this time it couldn't start at all
+    private boolean careful; // go on without the parts that depend most on the phone
     private BluetoothAdapter adapter;
     private TimeLeft timeLeft;
     private ListeningLog listening;
@@ -94,11 +107,13 @@ public class EarshotApp extends Application implements Link.Listener {
     private long wornAt; // when they were last known to be in an ear, or 0
     private long askedWornAt; // or when they last played sound
     private Updates updates;
+    private ModelFiles modelFiles;
     private String wantedNoise; // chosen on the widget before the buds were there
     private long wantedAt;
     private boolean ringing;
     private int sendingCurves; // meanwhile the buds may still report the one they had
     private boolean testingHearing;
+    private int ownVolume = -1; // from before the hearing test, or -1 if it is unchanged
     private boolean noRoomForEq;
     private SyncData sync;
     private SyncServer server;
@@ -129,6 +144,29 @@ public class EarshotApp extends Application implements Link.Listener {
         saved = getSharedPreferences("earshot", MODE_PRIVATE);
         LastCrash.watch(saved);
         crashReport = LastCrash.report(this, saved, getString(R.string.version));
+        String version = getString(R.string.version);
+        if (!version.equals(saved.getString("started_version", null))) { // what crashed was the old one
+            saved.edit().putString("started_version", version).remove("flat").commit();
+            forgetCrashQuietly();
+            getSystemService(NotificationManager.class).cancel(ALERT_UPDATE);
+        }
+        startCrashed = crashReport != null && LastCrash.startFailed(saved);
+        if (startCrashed) {
+            LastCrash.clearDrawingCaches(this);
+            if (LastCrash.isInTheSystem(crashReport)) saved.edit().putBoolean("flat", true).apply();
+        }
+        try {
+            begin();
+        } catch (RuntimeException | LinkageError e) {
+            Log.e("Earshot", "Couldn't start", e);
+            LastCrash.write(saved, e);
+            crashReport = LastCrash.report(this, saved, getString(R.string.version));
+            startCrashed = true;
+            broken = true;
+        }
+    }
+
+    private void begin() {
         lastCancelling = saved.getString("last_cancelling", lastCancelling);
         BluetoothManager manager = getSystemService(BluetoothManager.class);
         adapter = manager == null ? null : manager.getAdapter();
@@ -159,9 +197,16 @@ public class EarshotApp extends Application implements Link.Listener {
         updates = new Updates(this, getString(R.string.version), new Runnable() {
             @Override
             public void run() {
+                tellUpdate();
                 changed();
             }
         });
+        modelFiles = new ModelFiles(new File(getFilesDir(), "models"), new ModelFiles.BuiltIn() {
+            @Override
+            public InputStream open(String name) throws IOException {
+                return getAssets().open(name);
+            }
+        }, ModelFiles.SOURCE);
         lastSeen = new LastSeen(this, saved, new Runnable() {
             @Override
             public void run() {
@@ -189,6 +234,8 @@ public class EarshotApp extends Application implements Link.Listener {
         notifications.createNotificationChannel(status);
         notifications.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL,
                 getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_DEFAULT));
+        notifications.createNotificationChannel(new NotificationChannel(UPDATE_CHANNEL,
+                getString(R.string.channel_updates), NotificationManager.IMPORTANCE_DEFAULT));
         main.postDelayed(askBattery, BATTERY_EVERY);
 
         // The rest of the Bluetooth news is in the manifest. Android only sends these to a running app.
@@ -330,7 +377,7 @@ public class EarshotApp extends Application implements Link.Listener {
     }
 
     void connect() {
-        if (!connected) link.wake();
+        if (!connected && !broken) link.wake();
     }
 
     void reconnect() {
@@ -339,14 +386,19 @@ public class EarshotApp extends Application implements Link.Listener {
         changed();
     }
 
+    private void showStatus() {
+        if (option("background") && !careful) StatusService.start(this);
+    }
+
     /** Bluetooth news from Android, also while the app is closed. */
     void onBluetooth(String action, BluetoothDevice device) {
+        if (broken) return;
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             boolean isBuds = missing() == null && device != null && device.equals(link.findBuds());
             if (!isBuds) return;
             left = false;
             if (!open && !option("background")) return;
-            if (option("background")) StatusService.start(this);
+            showStatus();
             link.wake();
         } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
             if (!link.isCurrent(device)) return;
@@ -377,7 +429,8 @@ public class EarshotApp extends Application implements Link.Listener {
             wantedNoise = null;
             main.removeCallbacks(alertAway);
             getSystemService(NotificationManager.class).cancel(ALERT_AWAY);
-            if (option("background")) StatusService.start(this);
+            updates.checkSometimes(); // the app itself may stay closed for weeks
+            showStatus();
             for (int i = 1; i <= 3; i++) main.postDelayed(askGesturesAgain, i * 5000);
         } else {
             main.removeCallbacks(askGesturesAgain);
@@ -411,12 +464,75 @@ public class EarshotApp extends Application implements Link.Listener {
     };
 
     @Override
+    public void onStuck() {
+        changed();
+    }
+
+    /** The model of the buds used last, or null if it isn't known. */
+    private String model() {
+        return saved.getString("model", null);
+    }
+
+    private boolean isKnownModel() {
+        return model() == null || Models.isAir7(model());
+    }
+
+    /** Their number, or null. OPPO and OnePlus buds need it for their noise modes. */
+    private String product() {
+        return saved.getString("product", null);
+    }
+
+    boolean canSetNoise() {
+        return !Models.noiseLevels(model(), product()).isEmpty() && shown().has.contains("ancMode");
+    }
+
+    /** Remembers which settings these buds have. Another pair starts from nothing. */
+    private void noteModel(Set<String> found) {
+        String name = link.model();
+        if (name == null) {
+            if (model() != null) saved.edit().remove("model").remove("reported").remove("product").apply();
+            return;
+        }
+        Set<String> reported = new TreeSet<>();
+        if (name.equals(model())) {
+            reported.addAll(saved.getStringSet("reported", Collections.<String>emptySet()));
+        } else {
+            controls.clear();
+        }
+        boolean isNew = !name.equals(model());
+        String product = link.product() == null && !isNew ? product() : link.product();
+        if (!isNew) {
+            found.removeAll(saved.getStringSet("lacking", Collections.<String>emptySet()));
+        }
+        if (!reported.addAll(found) && !isNew && Objects.equals(product, product())) return;
+        saved.edit().putString("model", name).putString("product", product)
+                .putStringSet("reported", reported).apply();
+        if (isNew) saved.edit().remove("lacking").apply();
+    }
+
+    /** They listed this setting, but then answered that they don't have it. */
+    private void forget(String setting) {
+        Set<String> lacking =
+                new TreeSet<>(saved.getStringSet("lacking", Collections.<String>emptySet()));
+        Set<String> reported =
+                new TreeSet<>(saved.getStringSet("reported", Collections.<String>emptySet()));
+        lacking.add(setting);
+        reported.remove(setting);
+        saved.edit().putStringSet("lacking", lacking).putStringSet("reported", reported).apply();
+    }
+
+    @Override
     public void onMessage(Protocol.Message message) {
         Map<String, Object> values = message.values;
+        Set<String> found = new TreeSet<>(values.keySet());
+        // They have it, even if they never say which mode is on.
+        if (Boolean.TRUE.equals(values.get("canSetNoise"))) found.add("ancMode");
+        noteModel(found);
         for (Map.Entry<String, Object> entry : values.entrySet()) {
             Object value = entry.getValue();
             if (value instanceof Battery) setBattery((Battery) value);
             else if (value instanceof String) setMode((String) value);
+            else if (entry.getKey().equals("docked")) setDocked((Boolean[]) value);
             else if (entry.getKey().equals("gestures")) setGestures(castGestures(value));
             else if (entry.getKey().equals("firmware")) firmware.putAll(castFirmware(value));
             else if (entry.getKey().equals("devices")) devices = castDevices(value);
@@ -426,6 +542,9 @@ public class EarshotApp extends Application implements Link.Listener {
         }
         if (values.containsKey("canEq")) {
             saved.edit().putBoolean("can_eq", (Boolean) values.get("canEq")).apply();
+        }
+        if (message.product() != null || values.containsKey("canBeep")) {
+            askExtras(Boolean.TRUE.equals(controls.get("canBeep")));
         }
         changed();
     }
@@ -469,7 +588,7 @@ public class EarshotApp extends Application implements Link.Listener {
     }
 
     void refreshGestures() {
-        ask(link.protocol.askGestures(), link.protocol.askNoiseCycle());
+        ask(link.protocol.askGestures(!isKnownModel()), link.protocol.askNoiseCycle());
     }
 
     /** An earbud in the closed case doesn't report its firmware, so this asks again. */
@@ -486,11 +605,31 @@ public class EarshotApp extends Application implements Link.Listener {
         ask(link.protocol.askDevices());
     }
 
-    void setNoise(final String next, final Done done) {
+    void setNoise(String wanted, final Done done) {
+        final String next = Models.nearest(model(), product(), wanted);
+        if (next == null) {
+            if (done != null) done.done(false);
+            return;
+        }
         link.submit(new Link.Job() {
             @Override
             boolean run() {
-                return link.send(link.protocol.setNoise(next));
+                Models.NoiseTable table = Models.noiseTable(link.product());
+                if (table == null && isKnownModel()) {
+                    return link.send(link.protocol.setNoise(next));
+                }
+                if (table == null) {
+                    Protocol.Message answer =
+                            link.ask(link.protocol.setNoise(next), Protocol.NOISE_SET);
+                    if (answer == null || !answer.isRefusal()) return true;
+                    link.send(link.protocol.askNoise());
+                    return false;
+                }
+                // They refuse it while no bud is in an ear, and may choose another level themselves.
+                byte[] message = link.protocol.setNoiseMask(table.maskFor(next));
+                boolean accepted = link.isAccepted(message, Protocol.NOISE_SET);
+                link.send(link.protocol.askNoise());
+                return accepted;
             }
 
             @Override
@@ -519,17 +658,31 @@ public class EarshotApp extends Application implements Link.Listener {
         else setNoise(mode.equals("TRANSPARENCY") ? "OFF" : lastCancelling, null);
     }
 
-    void setSwitch(final String name, final boolean on, final Done done) {
+    void setSwitch(String name, boolean on, Done done) {
+        int answer = name.equals("volumeEnhancer")
+                ? Protocol.VOLUME_ENHANCER_SET : Protocol.FEATURE_SET;
+        change(name, on, link.protocol.setSwitch(name, on), answer, done);
+    }
+
+    /** Sends a setting. Other models than the Buds Air 7 can refuse it. */
+    private void change(final String name, final Object value, final byte[] message,
+            final int answerTo, final Done done) {
         link.submit(new Link.Job() {
             @Override
             boolean run() {
-                return link.send(link.protocol.setSwitch(name, on));
+                if (isKnownModel() && !Models.EXTRA_KEYS.contains(name)) return link.send(message);
+                Protocol.Message answer = link.ask(message, answerTo);
+                link.noteChange(name, value, answer);
+                if (answer == null || !answer.isRefusal()) return true;
+                if (answer.payload[0] == DOES_NOT_KNOW) forget(name);
+                return false;
             }
 
             @Override
             void done(boolean ok) {
-                if (ok) controls.put(name, on);
-                done.done(ok);
+                if (ok) controls.put(name, value);
+                else changed(); // the page may have lost this setting
+                if (done != null) done.done(ok);
                 changed();
             }
         });
@@ -544,11 +697,17 @@ public class EarshotApp extends Application implements Link.Listener {
                 Protocol protocol = link.protocol;
                 Protocol.Message answer =
                         link.ask(protocol.setGesture(side, touch, action), Protocol.GESTURE_SET);
-                if (answer != null && answer.isRefusal()) return false;
-                Protocol.Message stored = link.ask(protocol.askGestures(), Protocol.GESTURES);
+                if (answer != null && answer.isRefusal()) {
+                    if (answer.payload[0] == DOES_NOT_KNOW) noteTouch(touch, action, false);
+                    return false;
+                }
+                Protocol.Message stored =
+                        link.ask(protocol.askGestures(!isKnownModel()), Protocol.GESTURES);
                 Object all = stored == null ? null : stored.values.get("gestures");
                 if (all == null || !castGestures(all).containsKey(key)) return answer != null;
-                return castGestures(all).get(key) == action;
+                boolean isKept = castGestures(all).get(key) == action;
+                noteTouch(touch, action, isKept);
+                return isKept;
             }
 
             @Override
@@ -560,10 +719,26 @@ public class EarshotApp extends Application implements Link.Listener {
         });
     }
 
+    /** Remembers what a touch took and what it refused, for models Earshot knows little of. */
+    private void noteTouch(String touch, int action, boolean isKept) {
+        if (isKnownModel() || action == 0) return;
+        String key = isKept ? "reported" : "lacking";
+        Set<String> notes = kept(key);
+        if (notes.add(isKept ? Models.touchNote(touch) : Models.touchNote(touch) + ":" + action)) {
+            saved.edit().putStringSet(key, notes).apply();
+        }
+    }
+
     // Touch lock: every gesture set to nothing, and put back afterwards
 
     private void setGestures(Map<String, Integer> reported) {
-        gestures.putAll(reported);
+        Map<String, List<Integer>> real = Models.touches(model(), product());
+        for (Map.Entry<String, Integer> gesture : reported.entrySet()) {
+            String touch = gesture.getKey().split(":")[1];
+            if (real == null || real.containsKey(touch)) {
+                gestures.put(gesture.getKey(), gesture.getValue());
+            }
+        }
         if (touchLock == null || lockChanging) return;
         // Another device set a gesture meanwhile, so the lock is over.
         for (int action : reported.values()) if (action != 0) keepTouchLock(null);
@@ -599,7 +774,7 @@ public class EarshotApp extends Application implements Link.Listener {
                     protocol.setGesture(key[0], key[1], entry.getValue()), Protocol.GESTURE_SET);
             if (answer != null && answer.isRefusal()) return false;
         }
-        Protocol.Message stored = link.ask(protocol.askGestures(), Protocol.GESTURES);
+        Protocol.Message stored = link.ask(protocol.askGestures(!isKnownModel()), Protocol.GESTURES);
         Object all = stored == null ? null : stored.values.get("gestures");
         return all != null && castGestures(all).entrySet().containsAll(actions.entrySet());
     }
@@ -647,7 +822,10 @@ public class EarshotApp extends Application implements Link.Listener {
             @Override
             boolean run() {
                 Protocol protocol = link.protocol;
-                Protocol.Message answer = link.ask(protocol.setNoiseCycle(mask), Protocol.NOISE_SET);
+                Models.NoiseTable table = Models.noiseTable(link.product());
+                byte[] message = table == null ? protocol.setNoiseCycle(mask)
+                        : protocol.setNoiseCycleMask(table.cycleForBuds(mask, link.cycleMask()));
+                Protocol.Message answer = link.ask(message, Protocol.NOISE_SET);
                 if (answer != null && answer.isRefusal()) return false;
                 Protocol.Message stored = link.ask(protocol.askNoiseCycle(), Protocol.NOISE);
                 Object value = stored == null ? null : stored.values.get("ancCycleMask");
@@ -680,25 +858,35 @@ public class EarshotApp extends Application implements Link.Listener {
         return saved.getBoolean(name, !OFF_AT_FIRST.contains(name));
     }
 
+    /** The pages show each hint once, and ask here which ones they have shown. */
+    void setHintSeen(String name, boolean isSeen) {
+        Set<String> seen = kept("hints");
+        if (isSeen) seen.add(name);
+        else seen.remove(name);
+        saved.edit().putStringSet("hints", seen).apply();
+    }
+
     void setOption(String name, boolean on) {
         if (!OPTIONS.contains(name)) return;
         saved.edit().putBoolean(name, on).apply();
         if (name.equals("lastSeenOn") && !on) lastSeen.forget();
         if (name.equals("background")) {
             if (!on) StatusService.stop();
-            else if (connected) StatusService.start(this);
+            else if (connected) showStatus();
         }
         if (name.equals("reminder")) planReminder();
         changed();
     }
 
     String deviceName() {
-        return saved.getString("name", getString(R.string.buds_name));
+        String own = model() == null ? getString(R.string.buds_name) : model();
+        return saved.getString("name", own);
     }
 
     void setDeviceName(String name) {
         String trimmed = name.trim();
-        if (trimmed.isEmpty()) saved.edit().remove("name").apply();
+        boolean isNone = trimmed.isEmpty() || trimmed.equals(getString(R.string.buds_name));
+        if (isNone) saved.edit().remove("name").apply();
         else saved.edit().putString("name", trimmed).apply();
         share("name", deviceName());
         changed();
@@ -715,6 +903,12 @@ public class EarshotApp extends Application implements Link.Listener {
     }
 
     /** A colour from color.js, or null to go by what the buds report. */
+    /** Other earbuds to show in the app, with a name and a color, or null for the real ones. */
+    void setBudLook(JSONObject look) {
+        saved.edit().putString("look", look == null ? null : look.toString()).apply();
+        changed();
+    }
+
     void setBudColor(String color) {
         saved.edit().putString("color", color).apply();
         share("color", orNull(color));
@@ -736,6 +930,24 @@ public class EarshotApp extends Application implements Link.Listener {
     void setEqualizer(String preset, JSONArray gains) {
         useEqualizer(preset, gains);
         share("eq", sharedEqualizer());
+    }
+
+    void setOwnPresets(JSONArray presets) throws JSONException {
+        useOwnPresets(presets);
+        share("presets", ownPresets());
+        changed();
+    }
+
+    private void useOwnPresets(JSONArray... lists) throws JSONException {
+        saved.edit().putString("eq_own", OwnPresets.clean(lists).toString()).apply();
+    }
+
+    private JSONArray ownPresets() {
+        try {
+            return new JSONArray(saved.getString("eq_own", "[]"));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
     }
 
     private void useEqualizer(String preset, JSONArray gains) {
@@ -766,7 +978,7 @@ public class EarshotApp extends Application implements Link.Listener {
      * until someone decides otherwise here or on another device.
      */
     private boolean isEqOnBuds() {
-        return saved.getBoolean("eq_on_buds",
+        return isKnownModel() && saved.getBoolean("eq_on_buds",
                 saved.getBoolean("can_eq", false) && !noRoomForEq);
     }
 
@@ -793,6 +1005,7 @@ public class EarshotApp extends Application implements Link.Listener {
         public void run() {
             main.removeCallbacks(this);
             if (!open) return;
+            if (connected) ask(link.protocol.askWorn()); // also tells whether they are in the case
             if (connected && isEqOnBuds()) ask(link.protocol.askPresets());
             main.postDelayed(this, EQ_EVERY);
         }
@@ -934,11 +1147,48 @@ public class EarshotApp extends Application implements Link.Listener {
     boolean testHearing(boolean on) {
         if (on && (!connected || !playsToEarbuds())) return false;
         testingHearing = on;
+        if (!on) restoreVolume();
         applyEqualizer();
         if (isEqOnBuds()) {
             sendCurve(on ? new float[Equalizer.POINTS_HZ.length] : curve("eq_gains"), false, null);
         }
         return true;
+    }
+
+    /** Whether the volume suits the hearing test. */
+    boolean isTestVolume() {
+        AudioManager audio = getSystemService(AudioManager.class);
+        double level = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        return Math.abs(level / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) - 0.5) <= 0.1;
+    }
+
+    boolean setTestVolume() {
+        int before = getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (!setVolume(testVolume())) return false;
+        ownVolume = before;
+        return isTestVolume(); // some phones ignore apps that change the volume
+    }
+
+    private int testVolume() {
+        AudioManager audio = getSystemService(AudioManager.class);
+        return Math.round(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2f);
+    }
+
+    /** Someone who changed the volume during the test keeps what they chose. */
+    private void restoreVolume() {
+        int now = getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (ownVolume >= 0 && now == testVolume()) setVolume(ownVolume);
+        ownVolume = -1;
+    }
+
+    private boolean setVolume(int level) {
+        try {
+            getSystemService(AudioManager.class)
+                    .setStreamVolume(AudioManager.STREAM_MUSIC, level, 0);
+            return true;
+        } catch (SecurityException e) { // Do not disturb can forbid it
+            return false;
+        }
     }
 
     // Find my buds
@@ -1033,6 +1283,7 @@ public class EarshotApp extends Application implements Link.Listener {
         sync.note("name", deviceName(), saved.contains("name") ? 1 : 0);
         sync.note("color", orNull(saved.getString("color", null)), saved.contains("color") ? 1 : 0);
         sync.note("eq", sharedEqualizer(), chosen ? 1 : 0);
+        sync.note("presets", ownPresets(), ownPresets().length() > 0 ? 1 : 0);
         sync.note("hearing", hearing(), hearing().isNull("profile") ? 0 : 1);
         listenForSync();
         changed();
@@ -1097,7 +1348,14 @@ public class EarshotApp extends Application implements Link.Listener {
 
     private byte[] onSync(String received) throws JSONException {
         if (sync.key() == null) return null;
-        useSynced(sync.merge(new JSONObject(received), now()));
+        boolean isFirst = sync.partner() == null;
+        JSONArray own = ownPresets();
+        JSONObject news = sync.merge(new JSONObject(received), now());
+        useSynced(news);
+        if (isFirst && news.has("presets") && own.length() > 0) { // both had some already
+            useOwnPresets(ownPresets(), own);
+            share("presets", ownPresets());
+        }
         JSONObject answer = sync.bundle(Build.MODEL, SyncData.log(listening));
         changed();
         return answer.toString().getBytes(StandardCharsets.UTF_8);
@@ -1112,6 +1370,7 @@ public class EarshotApp extends Application implements Link.Listener {
             String color = news.isNull("color") ? null : news.getString("color");
             saved.edit().putString("color", color).apply();
         }
+        if (news.has("presets")) useOwnPresets(news.optJSONArray("presets"));
         JSONObject shared = news.optJSONObject("eq");
         if (shared != null) {
             JSONArray custom = shared.optJSONArray("custom");
@@ -1185,6 +1444,7 @@ public class EarshotApp extends Application implements Link.Listener {
     }
 
     void remind() {
+        if (broken) return;
         planReminder();
         Integer level = seenLevel("seen_buds", DAY);
         if (level == null || !option("reminder")) return;
@@ -1223,11 +1483,15 @@ public class EarshotApp extends Application implements Link.Listener {
     // Alerts
 
     private void setBattery(Battery next) {
+        // The case only tells its level while it is open, so they may have just been put in.
+        if (battery.box == null && next.box != null) ask(link.protocol.askWorn());
+        next.dockedLeft = battery.dockedLeft;
+        next.dockedRight = battery.dockedRight;
         battery = next;
         keepLevels();
         Integer lowest = battery.lowest();
         if (lowest == null) return;
-        if (battery.chargingLeft || battery.chargingRight || lowest > Battery.LOW) {
+        if (battery.isResting() || lowest > Battery.LOW) {
             alertedAt = 100;
             return;
         }
@@ -1243,6 +1507,11 @@ public class EarshotApp extends Application implements Link.Listener {
         alert(ALERT_LOW, getString(R.string.low_title, deviceName(), lowest), text);
     }
 
+    private void setDocked(Boolean[] docked) {
+        if (docked[0] != null) battery.dockedLeft = docked[0];
+        if (docked[1] != null) battery.dockedRight = docked[1];
+    }
+
     private final Runnable alertAway = new Runnable() {
         @Override
         public void run() {
@@ -1254,16 +1523,33 @@ public class EarshotApp extends Application implements Link.Listener {
         }
     };
 
+    /** Says it once for each version. After that it only shows in the app. */
+    private void tellUpdate() {
+        String version = updates.version();
+        if (version == null || version.equals(saved.getString("update_told", null))) return;
+        saved.edit().putString("update_told", version).apply();
+        Intent settings = new Intent(this, MainActivity.class)
+                .putExtra(MainActivity.PAGE, "app_settings");
+        PendingIntent open = PendingIntent.getActivity(this, ALERT_UPDATE, settings,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        alert(ALERT_UPDATE, UPDATE_CHANNEL, getString(R.string.update_title, version),
+                getString(R.string.update_text), open);
+    }
+
     private void alert(int id, String title, String text) {
+        alert(id, ALERT_CHANNEL, title, text, openApp());
+    }
+
+    private void alert(int id, String channel, String title, String text, PendingIntent open) {
         try {
             getSystemService(NotificationManager.class).notify(id,
-                    new android.app.Notification.Builder(this, ALERT_CHANNEL)
+                    new android.app.Notification.Builder(this, channel)
                             .setSmallIcon(R.drawable.ic_mark)
                             .setColor(getColor(R.color.signal))
                             .setContentTitle(title)
                             .setContentText(text)
                             .setStyle(new android.app.Notification.BigTextStyle().bigText(text))
-                            .setContentIntent(openApp())
+                            .setContentIntent(open)
                             .setAutoCancel(true)
                             .build());
         } catch (SecurityException e) {
@@ -1307,6 +1593,127 @@ public class EarshotApp extends Application implements Link.Listener {
         return saved.getLong("seen_case_at", 0);
     }
 
+    // After a crash
+
+    /** Whether to show CrashActivity instead of the app. */
+    boolean hasCrashedAtStart() {
+        return startCrashed;
+    }
+
+    boolean isBroken() {
+        return broken;
+    }
+
+    String crashReport() {
+        return crashReport;
+    }
+
+    /** Someone saw the report and wants to go on. */
+    void goOnCarefully() {
+        careful = true;
+        startCrashed = false;
+        LastCrash.forget(saved); // the report stays in Settings until the app closes
+    }
+
+    /** Whether the page should do without 3D. */
+    boolean isFlat() {
+        return careful || saved.getBoolean("flat", false);
+    }
+
+    void setStarting(boolean isStarting) {
+        LastCrash.setStarting(saved, isStarting);
+    }
+
+    /** For someone who tests a model that isn't known yet. */
+    String report() {
+        return "Earshot " + getString(R.string.version) + " on Android "
+                + Build.VERSION.RELEASE + ", " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+                + (link == null ? "" : link.report());
+    }
+
+    /** The report as an email, which someone still sends themselves. */
+    Intent reportEmail() {
+        String name = link == null ? null : link.budsName();
+        String subject = getString(R.string.report_subject,
+                name == null ? getString(R.string.report_no_buds) : name);
+        return new Intent(Intent.ACTION_SENDTO,
+                Uri.fromParts("mailto", getString(R.string.maker_email), null))
+                .putExtra(Intent.EXTRA_EMAIL, new String[] {getString(R.string.maker_email)})
+                .putExtra(Intent.EXTRA_SUBJECT, subject)
+                .putExtra(Intent.EXTRA_TEXT, report());
+    }
+
+    void copyReport() {
+        ClipData clip = ClipData.newPlainText(getString(R.string.app_name), report());
+        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+    }
+
+    private Set<String> kept(String key) {
+        return new TreeSet<>(saved.getStringSet(key, Collections.<String>emptySet()));
+    }
+
+    /** What the buds refused, because they don't have it. */
+    private Set<String> lacking() {
+        return kept("lacking");
+    }
+
+    private Models.Shown shown() {
+        Set<String> trying = kept("experimental");
+        trying.removeAll(lacking());
+        return Models.shown(model(), product(), kept("reported"), trying, lacking());
+    }
+
+    /** Which settings to show although the buds don't say that they have them. */
+    void setExperimental(Set<String> wanted) {
+        Set<String> dropped = kept("experimental");
+        dropped.removeAll(wanted);
+        dropped.retainAll(Models.EXTRA_KEYS);
+        Set<String> lacking = lacking();
+        lacking.removeAll(wanted); // the owner wants to try them again
+        saved.edit().putStringSet("experimental", wanted).putStringSet("lacking", lacking).apply();
+        for (String extra : dropped) { // it would stay on, with nothing left to turn it off
+            if (Boolean.TRUE.equals(controls.get(extra))) setSwitch(extra, false, null);
+        }
+        askExtras(false);
+        changed();
+    }
+
+    /** The settings only other models have. */
+    private void askExtras(boolean canBeep) {
+        Set<String> wanted = Models.extras(product());
+        wanted.addAll(kept("experimental"));
+        byte[] question = link.protocol.askExtras(wanted);
+        if (question != null) ask(question);
+        if (canBeep || wanted.contains("beepVolume")) ask(link.protocol.askBeep());
+    }
+
+    void setBeepVolume(final int level, final Done done) {
+        change("beepVolume", level, link.protocol.setBeep(level), Protocol.BEEP_SET, done);
+    }
+
+    private JSONObject modelForPages() throws JSONException {
+        Set<String> reported =
+                saved.getStringSet("reported", Collections.<String>emptySet());
+        Models.Shown shown = shown();
+        Set<String> refused = new TreeSet<>(lacking());
+        refused.retainAll(shown.offer);
+        Map<String, List<Integer>> touches = Models.touches(model(), product());
+        return new JSONObject()
+                .put("name", orNull(model()))
+                .put("product", orNull(product()))
+                .put("known", isKnownModel())
+                .put("levels", new JSONArray(Models.noiseLevels(model(), product())))
+                .put("has", shown.isOpen ? JSONObject.NULL : new JSONArray(shown.has))
+                .put("listed", new JSONArray(shown.listed))
+                .put("codec", isKnownModel() ? "LHDC" : orNull(Features.codec(product())))
+                .put("extras", new JSONArray(shown.extras))
+                .put("trying", new JSONArray(shown.trying))
+                .put("offer", new JSONArray(shown.offer))
+                .put("refused", new JSONArray(refused))
+                .put("touches", touches == null ? JSONObject.NULL : new JSONObject(touches))
+                .put("refusedTouches", new JSONObject(Models.refusedTouches(reported, lacking())));
+    }
+
     /** For someone who wants to report it. */
     void copyCrash() {
         ClipData text = ClipData.newPlainText(getString(R.string.app_name), crashReport);
@@ -1315,9 +1722,17 @@ public class EarshotApp extends Application implements Link.Listener {
     }
 
     void forgetCrash() {
+        forgetCrashQuietly();
+        changed();
+    }
+
+    private void forgetCrashQuietly() {
         crashReport = null;
         LastCrash.forget(saved);
-        changed();
+    }
+
+    ModelFiles modelFiles() {
+        return modelFiles;
     }
 
     Updates updates() {
@@ -1353,17 +1768,22 @@ public class EarshotApp extends Application implements Link.Listener {
         try {
             JSONObject state = new JSONObject(controls);
             state.put("connected", connected);
-            state.put("missing", orNull(connected ? null : missing()));
+            boolean isStuck = link != null && link.isStuck();
+            String missing = connected ? null : missing();
+            state.put("missing", orNull(missing != null || connected ? missing : isStuck ? "stuck" : null));
             state.put("deviceName", deviceName());
+            state.put("model", modelForPages());
             state.put("ancMode", mode);
             state.put("lastAncLevel", lastCancelling);
             state.put("battery", new JSONObject()
                     .put("left", orNull(battery.left))
                     .put("right", orNull(battery.right))
                     .put("case", orNull(battery.box))
-                    .put("charging_left", battery.chargingLeft)
-                    .put("charging_right", battery.chargingRight)
-                    .put("charging_case", battery.chargingBox));
+                    .put("charging_left", battery.isLeftCharging())
+                    .put("charging_right", battery.isRightCharging())
+                    .put("charging_case", battery.chargingBox)
+                    .put("docked_left", battery.dockedLeft)
+                    .put("docked_right", battery.dockedRight));
             Integer[] minutes = minutesLeft();
             state.put("batteryEstimate", new JSONObject()
                     .put("left", orNull(minutes[0])).put("right", orNull(minutes[1])));
@@ -1386,10 +1806,13 @@ public class EarshotApp extends Application implements Link.Listener {
             }
             state.put("devices", list);
             state.put("budColor", orNull(saved.getString("color", null)));
+            String look = saved.getString("look", null);
+            state.put("budLook", look == null ? JSONObject.NULL : new JSONObject(look));
             state.put("eqPreset", saved.getString("eq_preset", "Balanced"));
             JSONArray gains = gains("eq_gains");
             state.put("eqGains", gains == null ? new JSONArray("[0,0,0,0,0,0]") : gains);
             state.put("eqCustomGains", orNull(gains("eq_custom")));
+            state.put("eqOwn", ownPresets());
             state.put("eqStatus", equalizerStatus);
             state.put("eqOnBuds", isEqOnBuds());
             state.put("eqWaiting", isEqOnBuds() && saved.getBoolean("eq_waiting", false));
@@ -1402,6 +1825,7 @@ public class EarshotApp extends Application implements Link.Listener {
             state.put("sync", syncForPages());
             state.put("reminderHour", reminderHour());
             for (String option : OPTIONS) state.put(option, option(option));
+            state.put("hintsSeen", new JSONArray(kept("hints")));
             state.put("themeOverride", themeChoice());
             state.put("update", updates.state());
             state.put("crashed", crashReport != null);

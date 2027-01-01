@@ -12,13 +12,16 @@
     last_seen: "app_settings",
     connections: "app_settings",
     about: "app_settings",
+    experimental: "app_settings",
+    looks: "experimental",
   };
   const parentOf = (page) => PARENTS[page];
+  const rootOf = (page) => (PARENTS[page] ? rootOf(PARENTS[page]) : page);
   const SWAP = 150;
   let latest = 0;
 
   function select(page) {
-    const at = items.findIndex((item) => item.dataset.page === (parentOf(page) ?? page));
+    const at = items.findIndex((item) => item.dataset.page === rootOf(page));
     items.forEach((item, i) => {
       item.classList.toggle("active", i === at);
       if (i === at) item.setAttribute("aria-current", "page");

@@ -4,8 +4,7 @@ import json
 import os
 
 LOCAL_APP_DATA = os.environ.get("LOCALAPPDATA", os.path.expanduser(r"~\AppData\Local"))
-# Named after the first version of the app. Renaming it would lose everyone's settings.
-# The first name of the app. Another folder would lose what people have saved.
+# Named after the first version of the app. Another folder would lose what people have saved.
 FOLDER = os.path.join(LOCAL_APP_DATA, "Realme Buds Air 7")
 
 

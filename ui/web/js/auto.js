@@ -9,6 +9,7 @@
       label: "Noise control",
       options: [
         KEEP,
+        { value: "ANC_ADAPTIVE", label: "Adaptive" },
         { value: "ANC_SMART", label: "Smart" },
         { value: "ANC_MAX", label: "Max" },
         { value: "ANC_MODERATE", label: "Moderate" },
@@ -26,6 +27,7 @@
       options: [KEEP, { value: true, label: "On" }, { value: false, label: "Off" }],
     },
   };
+  const canUse = (value) => !String(value).startsWith("ANC_") || state.model.levels.includes(value);
   const fileOf = (path) => path.split(/[\\/]/).pop().toLowerCase();
   let drawn = "";
 
@@ -54,6 +56,7 @@
     text.append(make("div", "row-title", rule.name), make("div", "row-hint", fileOf(rule.path)));
     row.append(text);
     Object.entries(CHOICES).forEach(([key, { label, options }]) => {
+      if ((key === "mode" && !app.hasNoise()) || (key === "game" && !app.has("gameMode"))) return;
       const cell = make("div", "auto-cell");
       const mount = make("div", "");
       cell.append(make("span", "tap-name", label), mount);
@@ -62,7 +65,7 @@
         rowEl: cell,
         label: `${rule.name}, ${label}`,
         value: rule[key] ?? null,
-        options,
+        options: options.filter(({ value }) => canUse(value)),
         mutedValue: null,
         onChange: (value) => {
           rule[key] = value;

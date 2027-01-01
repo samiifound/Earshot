@@ -10,7 +10,7 @@ import settings
 from listening import clean_spans, minutes_in
 
 FILE = "sync.json"
-VALUES = ("name", "color", "eq", "hearing")
+VALUES = ("name", "color", "eq", "presets", "hearing")
 DAY, MONTH = re.compile(r"\d{4}-\d\d-\d\d"), re.compile(r"\d{4}-\d\d")
 MOST_LOGS = 8
 

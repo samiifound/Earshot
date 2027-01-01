@@ -1,6 +1,6 @@
 // The earbuds and their case, drawn from 3D models with WebGL, and only while something moves.
-// buds.bin is the right bud, in millimetres; the left one is its mirror image.
-// case.bin is the base, the lid and the fittings inside a clear lid. X is right, Y is away from the viewer, Z is up.
+// Each model has two files. One is the right bud, in millimetres; the left one is its mirror image.
+// The other is the case: its base, its lid and the fittings inside a clear lid. X is right, Y is away from the viewer, Z is up.
 (() => {
   const app = window.BudsApp;
   const { springTo, jumpTo, prefersReducedMotion } = app;
@@ -90,7 +90,9 @@
     uniform vec2 taps[3];  // ripples on the front: how far they have spread, how bright
     uniform float held;    // how far the line on the front has filled
     uniform vec4 led;      // the light bar on the case
-    uniform vec3 paint[7]; // see FINISHES
+    uniform vec3 paint[8]; // see FINISHES
+    uniform vec2 skin;     // plastic instead of metal: how rough the bud and the case are
+    uniform vec3 spot;     // the touch area: bottom, top, and where a tap lands
     uniform vec4 glass;    // tint, and how much of the clear lid is showing
     varying vec3 vPos, vNormal, vSpot;
     varying float vShade, vMat;
@@ -151,13 +153,18 @@
       vec3 f0 = vec3(0.055);
       float rough = 0.13, matte = 1.0;
       bool metal = vMat > 8.5;
-      if (metal) { f0 = paint[0]; rough = 0.52; matte = 0.0; }                                // case
+      if (metal && skin.y > 0.0) { base = paint[0]; f0 = vec3(0.034); rough = skin.y; }
+      else if (metal) { f0 = paint[0]; rough = 0.52; matte = 0.0; }                                // case
       else if (vMat > 7.5) { base = vec3(0.02); rough = 0.4; }                                    // light bar
       else if (vMat > 6.5) { base = paint[1]; f0 = paint[2]; rough = 0.46; }                // inside of the case
-      else if (vMat > 5.5) { f0 = vec3(0.90, 0.68, 0.38); rough = 0.62; matte = 0.0; }         // contacts
-      else if (vMat > 4.5) { f0 = vec3(0.01); rough = 0.7; }                                // mesh
+      else if (vMat > 5.5) { f0 = paint[7]; rough = skin.x > 0.0 ? 0.45 : 0.62; base = f0 * 0.12; matte = skin.x > 0.0 ? 1.0 : 0.0; }         // contacts
+      else if (vMat > 4.5) { if (skin.x != 0.0) base = vec3(0.006); f0 = vec3(0.01); rough = 0.7; }                                // mesh
       else if (vMat > 3.5) { base = paint[6]; f0 = vec3(0.035); rough = 0.55; }              // silicone
+      else if (vMat > 1.5 && vMat < 2.5 && skin.x > 0.0) { base = paint[4]; f0 = vec3(0.05); rough = 0.2; }
       else if (vMat > 1.5 && vMat < 2.5) { f0 = paint[4]; rough = 0.30; matte = 0.0; }       // thin edge
+      else if (vMat > 2.5 && skin.x > 0.0) { base = paint[3] * 0.6; f0 = vec3(0.05); rough = 0.3; }
+      else if (vMat > 0.5 && skin.x > 0.0) { base = paint[3]; f0 = vec3(0.045); rough = skin.x; }
+      else if (vMat > 0.5 && skin.x < 0.0) { f0 = paint[3]; rough = -skin.x; base = f0 * 0.3; }   // polished front
       else if (vMat > 0.5) { f0 = paint[3]; rough = 0.52; matte = 0.0; }                    // satin front and groove
       bool satin = vMat > 0.5 && vMat < 3.5;
 
@@ -172,7 +179,10 @@
 
       vec3 light = fresnel * studio(vPos, r, rough) * open;
       float fill = wrap(n, vec3(-75.0, -55.0, 10.0)) + wrap(n, vec3(85.0, -34.0, 18.0)) + 0.9 * wrap(n, vec3(0.0, -20.0, 95.0));
-      light += base * matte * fill * vShade;
+      // White on white has no shape, so pale plastic gets darker where it turns away and underneath.
+      float pale = skin.x == 0.0 || f0.g > 0.5 ? 0.0 : matte * smoothstep(0.1, 0.32, base.g);
+      float form = mix(0.5, 1.5, smoothstep(0.0, 0.85, facing)) * mix(0.66, 1.15, smoothstep(-0.7, 0.7, n.z));
+      light += base * matte * fill * vShade * mix(1.0, form, pale);
 
       // The satin front spreads each softbox into a wide sheen instead of reflecting its shape.
       if (satin) {
@@ -194,16 +204,16 @@
 
       // Touch feedback lives on the front only, in signal orange.
       if (satin) {
-        float away = length(vSpot.xz - vec2(-0.1, 6.0));
+        float away = length(vSpot.xz - vec2(-0.1, spot.z));
         float touch = 0.0;
         for (int i = 0; i < 3; i++) {
           float ring = (away - taps[i].x) / 1.5;
           touch += taps[i].y * exp(-ring * ring);
         }
         float line = step(2.5, vMat);
-        float level = mix(2.8, 9.2, held);
+        float level = mix(spot.x, spot.y, held);
         float lit = smoothstep(level + 0.35, level - 0.35, vSpot.z) * step(0.001, held);
-        vec2 off = vec2(vSpot.x + 0.1, max(0.0, max(vSpot.z - level, 2.8 - vSpot.z)));
+        vec2 off = vec2(vSpot.x + 0.1, max(0.0, max(vSpot.z - level, spot.x - vSpot.z)));
         float halo = exp(-dot(off, off) / 1.9) * step(0.001, held);
         touch += lit * line * 2.6 + (1.0 - line) * halo * 0.4 + line * (taps[0].y + taps[1].y + taps[2].y) * 1.4;
         light += vec3(1.0, 0.16, 0.045) * touch;
@@ -214,12 +224,45 @@
       gl_FragColor = vec4(film(light) * alpha, alpha);
     }`;
 
+  // The models are packed: see unpack.
   const loads = {};
   const loadModel = (name) =>
-    (loads[name] ??= fetch(name + fresh).then((r) => {
+    (loads[name] ??= fetch(name.startsWith("data:") ? name : name + fresh).then(async (r) => {
       if (!r.ok) throw new Error(`${name} not found`);
-      return r.arrayBuffer();
+      const data = await r.arrayBuffer();
+      return new Uint16Array(data, 0, 1)[0] === GZIP ? unpack(data) : data;
     }));
+
+  /*
+   * A packed file holds the same parts, but each value is only the step from the one before.
+   * The low bytes of a column come first and then the high ones, which gzip makes a lot smaller.
+   */
+  const GZIP = 0x8b1f;
+  async function unpack(data) {
+    const plain = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const packed = new Uint8Array(await new Response(plain).arrayBuffer());
+    const parts = [];
+    for (let at = 0; at < packed.length;) {
+      const counts = packed.slice(at, at + 8);
+      const [vertices, indices] = new Uint32Array(counts.buffer);
+      at += 8;
+      const read = (columns, count) => {
+        const values = new Uint16Array(columns * count);
+        for (let column = 0; column < columns; column++) {
+          let value = 0;
+          for (let i = 0; i < count; i++, at++) {
+            value += packed[at] | (packed[at + count] << 8);
+            values[i * columns + column] = value;
+          }
+          at += count;
+        }
+        return values;
+      };
+      parts.push(counts, read(8, vertices), read(1, indices));
+      if (indices % 2) parts.push(new Uint16Array(1));
+    }
+    return new Blob(parts).arrayBuffer();
+  }
 
   function setUp(gl, models) {
     gl.getExtension("OES_standard_derivatives");
@@ -286,6 +329,8 @@
       "held",
       "led",
       "paint",
+      "skin",
+      "spot",
       "glass",
     ].forEach((name) => (at[name] = gl.getUniformLocation(program, name)));
 
@@ -325,7 +370,14 @@
       gl.drawElements(gl.TRIANGLES, part.indices, gl.UNSIGNED_SHORT, 0);
     }
     const [bud, base, lid, fittings] = parts;
-    return { at, bud, base, lid, fittings, drawParts, drawGlass };
+    const free = () => {
+      parts.forEach(({ points, triangles }) => {
+        gl.deleteBuffer(points);
+        gl.deleteBuffer(triangles);
+      });
+      gl.deleteProgram(program);
+    };
+    return { at, bud, base, lid, fittings, drawParts, drawGlass, free };
   }
 
   // Turn around the upright axis, then tilt towards the viewer, then lean sideways.
@@ -355,25 +407,46 @@
     return t * t * (3 - 2 * t);
   };
 
-  // The case scene is seen from above, like the product photo.
-  const TILT = 36;
-  const LID = { hinge: [0, 24.3, 0], open: -92 };
-  const LEVEL = rotation(0, -TILT * DEG, 0); // undoes the tilt, to place things as seen on screen
-  const DOCK = { place: [12.2, 0, -7.6], swing: 14.5 };
-  const FLOAT = {
-    left: transform(LEVEL, [-10.5, -22, 17]),
-    right: transform(LEVEL, [12.5, -22, 36]),
+  // The Buds Air 7 come with the app. The others are added when they are needed.
+  // tilt: how far from above the case is seen, like in its product photo.
+  // dock: how a bud lies in the case. float: where it hangs over the open case, as seen on screen.
+  // small: the size of the earpieces next to a whole neckband.
+  // lift: what stays in the middle, with the lid closed and open. spot: see the shader.
+  const GOLD = [0.9, 0.68, 0.38];
+  const MODELS = {
+    air7: {
+      files: ["buds.bin", "case.bin"],
+      finishes: ["grey", "gold", "purple", "green"],
+      tilt: 36,
+      lid: { hinge: [0, 24.3, 0], open: -92 },
+      dock: { place: [12.2, 0, -7.6], swing: 14.5, yaw: 0, pitch: -90 },
+      float: { left: [-10.5, -22, 17], right: [12.5, -22, 36] },
+      lift: [-3, 15],
+      spot: [2.8, 9.2, 6],
+      size: 1,
+    },
   };
 
   let count = 0;
+  let model = MODELS.air7;
   let finish = "grey";
   const painters = [];
 
-  // Every picture of the buds changes colour together.
+  // A model that didn't come with the app: how to show it, its finishes, and where its files are.
+  app.addModel = ({ id, finishes, ...rest }) => {
+    MODELS[id] = { ...rest, finishes: Object.keys(finishes) };
+    Object.assign(FINISHES, finishes);
+  };
+
+  // Every picture of the buds changes together. The finish also tells which model it is.
   app.paintBuds = (name) => {
-    if (name === finish || !FINISHES[name]) return;
+    if (name === finish) return;
+    const next = Object.values(MODELS).find((m) => m.finishes.includes(name));
+    if (!next) return;
+    const other = next !== model;
+    model = next;
     finish = name;
-    painters.forEach((paint) => paint());
+    painters.forEach((paint) => paint(other));
   };
 
   /*
@@ -412,6 +485,7 @@
       led: 0,
       paint: 1, // from the finish before this one to this one
     };
+    const paintOf = ({ paint }) => (paint.length > 7 ? paint : [...paint, GOLD]);
     let from = FINISHES[finish];
     let to = from;
     Object.values(buds).forEach((b) =>
@@ -448,14 +522,15 @@
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const { near } = now;
-      const zoom = caseScale ? mix(caseScale, scale, near) : scale;
+      const { tilt: TILT, lid: LID, dock: DOCK, lift: LIFT, spot } = model;
+      const zoom = caseScale ? mix(caseScale * model.size, scale, near) : scale;
       const tilt = TILT * (1 - near);
       const camera = rotation(
         now.px * 9 * (1 - near) * DEG,
         (tilt + now.py * 5 * (1 - near)) * DEG,
         0,
       );
-      const lift = mix(-3, 15, now.lid) * (1 - near); // keeps the open case in the middle
+      const lift = mix(LIFT[0], LIFT[1], now.lid) * (1 - near); // keeps the open case in the middle
       const put = (place) => {
         const [x, y, z] = transform(camera, place);
         return [x, y, z - lift];
@@ -464,8 +539,11 @@
       gl.uniform4f(kit.at.status, now.r, now.g, now.b, now.glow);
       gl.uniform4f(kit.at.led, now.ledR, now.ledG, now.ledB, now.led * 0.75);
 
-      const blend = to.paint.flatMap((color, i) => mix3(from.paint[i], color, now.paint));
+      const before = paintOf(from);
+      const blend = paintOf(to).flatMap((color, i) => mix3(before[i], color, now.paint));
       gl.uniform3fv(kit.at.paint, blend);
+      gl.uniform2fv(kit.at.skin, to.skin ?? [0, 0]);
+      gl.uniform3fv(kit.at.spot, spot);
       const clear = mix(from.glass ? 1 : 0, to.glass ? 1 : 0, now.paint);
       let lidPose = null;
 
@@ -491,15 +569,16 @@
         // From lying in the case, up and out, then round to face the viewer.
         const out = ease(0.12, 1, b.rise);
         const dock = [DOCK.place[0] * b.sign, DOCK.place[1], DOCK.place[2]];
-        const [fx, fy, fz] = FLOAT[side];
+        const [fx, fy, fz] = transform(rotation(0, -TILT * DEG, 0), model.float[side]); // as seen on screen
         const over = [
           mix(dock[0], fx, ease(0.3, 1, b.rise)),
           mix(dock[1], fy, ease(0.3, 1, b.rise)),
           mix(dock[2], fz, ease(0, 0.85, b.rise)),
         ];
         const place = mix3(over, [b.x, 0, b.z], near);
-        const yaw = (b.yaw + b.spin + now.px * 24 + b.press * b.sign * 5) * out;
-        const pitch = mix(-90, b.pitch + now.py * 12 + b.press * 5 - tilt, out);
+        const turned = b.yaw + b.spin + now.px * 24 + b.press * b.sign * 5;
+        const yaw = mix(DOCK.yaw * b.sign, turned, out);
+        const pitch = mix(DOCK.pitch, b.pitch + now.py * 12 + b.press * 5 - tilt, out);
         const own = rotation(yaw * DEG, pitch * DEG, b.lean * out * DEG);
         const swing = rotation(DOCK.swing * b.sign * (1 - out) * DEG, 0, 0);
         gl.uniform2fv(kit.at.taps, b.taps);
@@ -508,7 +587,7 @@
           turn: multiply(camera, multiply(swing, own)),
           place: put(place),
           pivot: [0, 3, 0],
-          size: b.size * (1 - b.press * 0.05),
+          size: b.size * (1 - b.press * 0.05) * mix(model.small ?? 1, 1, near),
           mirror: b.sign,
           alpha: b.alpha,
         };
@@ -548,9 +627,18 @@
     const move = (name, target, spring) => set(springTo, name, target, spring);
     const jump = (name, target) => set(jumpTo, name, target);
     jump("all", { ...now });
-    painters.push(() => {
+    painters.push((other) => {
+      if (other) {
+        from = to = FINISHES[finish];
+        jump("all", { paint: 1 });
+        kit?.free();
+        kit = null;
+        if (gl && !gl.isContextLost()) start();
+        return;
+      }
       from = {
-        paint: to.paint.map((color, i) => mix3(from.paint[i], color, now.paint)),
+        paint: paintOf(to).map((color, i) => mix3(paintOf(from)[i], color, now.paint)),
+        skin: to.skin,
         glass: now.paint > 0.5 ? to.glass : from.glass,
       };
       to = FINISHES[finish];
@@ -568,8 +656,10 @@
     }
 
     function start() {
-      Promise.all((caseScale ? ["buds.bin", "case.bin"] : ["buds.bin"]).map(loadModel))
+      const wanted = model;
+      Promise.all(model.files.slice(0, caseScale ? 2 : 1).map(loadModel))
         .then((models) => {
+          if (wanted !== model) return; // changed again meanwhile
           kit = setUp(gl, models);
           missing = false;
           canvas.classList.remove("is-missing");

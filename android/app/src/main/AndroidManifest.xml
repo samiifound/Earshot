@@ -55,6 +55,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".CrashActivity" android:exported="false" />
+
         <service
             android:name=".StatusService"
             android:exported="false"

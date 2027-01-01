@@ -31,9 +31,11 @@ class BatteryEstimator:
     def update(self, connected: bool, battery: dict, mode: ANCMode) -> dict:
         """Returns the minutes left for each earbud, or None where that can't be known."""
         levels = {side: battery.get(side) for side in ("left", "right")}
-        charging = {side: battery.get(f"charging_{side}") for side in levels}
+        resting = [
+            battery.get(f"{how}_{side}") for how in ("charging", "docked") for side in levels
+        ]
         known = [level for level in levels.values() if level is not None]
-        if not connected or not known or any(charging.values()):
+        if not connected or not known or any(resting):
             self._reset()
             return {"left": None, "right": None}
         if not any(known):  # empty: nothing to learn from how long they last at zero

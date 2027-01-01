@@ -49,8 +49,9 @@ final class ListeningLog {
                 readWorn(words);
                 continue;
             }
-            boolean isDay = words[0].length() == 10 && words.length == 4;
-            boolean isMonth = words[0].length() == 7 && words.length == 5;
+            // An empty line may have no words at all, so their number has to be checked first.
+            boolean isDay = words.length == 4 && words[0].length() == 10;
+            boolean isMonth = words.length == 5 && words[0].length() == 7;
             if (!isDay && !isMonth) continue;
             float[] row = new float[words.length - 1];
             try {
@@ -161,8 +162,7 @@ final class ListeningLog {
     private void addDrain(float seconds, String month, int at, Battery battery) {
         Integer left = battery.left;
         Integer right = battery.right;
-        boolean charging = battery.chargingLeft || battery.chargingRight;
-        if (charging || (left == null && right == null)) {
+        if (battery.isResting() || (left == null && right == null)) {
             pause();
             return;
         }

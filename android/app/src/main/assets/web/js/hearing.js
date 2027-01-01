@@ -87,6 +87,8 @@
   let at = -1; // -1 before the first tone, TONES after the last
   let stops = [];
   let dragging = false;
+  let started = false; // the sound is plain until the test is over
+  let askingVolume = false;
 
   function setStop(stop) {
     stops[at] = Math.max(0, Math.min(STOPS, stop));
@@ -120,20 +122,33 @@
       ? `${side === "left" ? "Left" : "Right"} ear, tone ${(at % PITCHES.length) + 1} of ${PITCHES.length}`
       : done
         ? "Your hearing profile"
-        : "Hearing test";
+        : askingVolume
+          ? "Set the volume to 50%?"
+          : "Hearing test";
     $("hearing-text").textContent = testing
       ? "Slide until you can only just hear the tone."
       : done
         ? even
           ? "Both ears hear all tones about equally well, so there is nothing to change."
           : "This is how much each ear gets extra, from low tones to high ones. You can switch it off at any time."
-        : "Put both buds in, find a quiet place and set the volume to about half. You'll hear 12 soft tones, one ear at a time. It takes about two minutes, and it isn't a medical test.";
+        : askingVolume
+          ? "At the volume you have now, some tones may be too quiet or too loud. Your own volume comes back after the test."
+          : "Put both buds in and find a quiet place. You'll hear 12 soft tones, one ear at a time. It takes about two minutes, and it isn't a medical test.";
     $("hearing-level").hidden = !testing;
     $("hearing-result").hidden = !done || even;
     if (done) $("hearing-result").innerHTML = chart(profile);
-    $("hearing-back").textContent = at > 0 && testing ? "Back" : "Cancel";
+    $("hearing-back").textContent =
+      at > 0 && testing ? "Back" : askingVolume ? "Keep mine" : "Cancel";
     $("hearing-back").hidden = done && even;
-    $("hearing-next").textContent = testing ? "Next" : done ? (even ? "Done" : "Use it") : "Start";
+    $("hearing-next").textContent = testing
+      ? "Next"
+      : done
+        ? even
+          ? "Done"
+          : "Use it"
+        : askingVolume
+          ? "Set to 50%"
+          : "Start";
   }
 
   function goTo(next) {
@@ -154,15 +169,30 @@
       app.showToast("Play the sound of this device through your buds first.");
       return;
     }
-    if (modal.classList.contains("open")) goTo(0);
-    else api()?.stop_hearing_test();
+    const fits = await api()?.is_test_volume();
+    if (!modal.classList.contains("open")) {
+      api()?.stop_hearing_test();
+      return;
+    }
+    started = true;
+    askingVolume = fits === false;
+    if (askingVolume) show();
+    else goTo(0);
+  }
+
+  async function answerVolume(change) {
+    askingVolume = false;
+    if (change && (await api()?.set_test_volume()) === false)
+      app.showToast("Couldn't change the volume. Set it to about half yourself.");
+    if (started) goTo(0);
   }
 
   function close() {
     if (!modal.classList.contains("open")) return false;
     modal.classList.remove("open");
     stopTone();
-    if (at >= 0) api()?.stop_hearing_test();
+    if (started) api()?.stop_hearing_test();
+    started = askingVolume = false;
     return true;
   }
 
@@ -173,7 +203,9 @@
   }
 
   $("hearing-next").addEventListener("click", () => {
-    if (at < 0) {
+    if (askingVolume) {
+      answerVolume(true);
+    } else if (at < 0) {
       begin();
     } else if (at < TONES) {
       goTo(at + 1);
@@ -187,7 +219,8 @@
     }
   });
   $("hearing-back").addEventListener("click", () => {
-    if (at > 0 && at < TONES) goTo(at - 1);
+    if (askingVolume) answerVolume(false);
+    else if (at > 0 && at < TONES) goTo(at - 1);
     else close();
   });
 

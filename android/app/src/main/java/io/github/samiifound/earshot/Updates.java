@@ -76,6 +76,11 @@ final class Updates {
         return null;
     }
 
+    /** The newer version, or null. */
+    String version() {
+        return found == null ? null : found.optString("version");
+    }
+
     JSONObject state() throws JSONException {
         return new JSONObject()
                 .put("version", found == null ? JSONObject.NULL : found.get("version"))
@@ -84,7 +89,7 @@ final class Updates {
                 .put("failed", failed);
     }
 
-    /** Call when the app opens. */
+    /** Call when the app opens or the earbuds connect. */
     void checkSometimes() {
         if (SystemClock.elapsedRealtime() - checkedAt >= CHECK_EVERY) check(null);
     }

@@ -98,6 +98,7 @@ final class SyncServer {
 
     /** Something changed on this phone, so the PC should ask for it. */
     void tellNews() {
+        if (outbox.isShutdown()) return;
         for (final Visit visit : visitors()) {
             outbox.execute(new Runnable() {
                 @Override

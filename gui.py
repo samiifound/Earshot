@@ -4,13 +4,17 @@ import contextlib
 import ctypes
 import json
 import os
+import platform
 import threading
 import time
 from collections.abc import Callable
+from urllib.parse import quote
 
 import webview
 
 import connect_card
+import models
+import own_presets
 import settings
 import windows
 from auto_modes import AutoModes
@@ -21,6 +25,7 @@ from buds_protocol import ANCMode
 from charge_reminder import ChargeReminder
 from hearing import HearingProfile
 from listening import ListeningLog
+from model_files import ModelFiles
 from shortcuts import Shortcuts
 from sync_data import SyncData
 from touch_lock import TouchLock
@@ -37,7 +42,7 @@ LOCK_SIZE = (380, 300)
 CARD_SIZE = (connect_card.WIDTH, connect_card.HEIGHT)
 
 RING_SECONDS = 30
-DEFAULT_NAME = "realme Buds Air 7"
+DEFAULT_NAME = "Your earbuds"
 NO_BATTERY = {
     "left": None,
     "right": None,
@@ -45,8 +50,12 @@ NO_BATTERY = {
     "charging_left": False,
     "charging_right": False,
     "charging_case": False,
+    "docked_left": False,  # in the case, whether or not they say that they are charging
+    "docked_right": False,
 }
-TRAY_KEYS = ("connected", "ancMode", "battery", "deviceName")
+MAKER = "samiulhoda05@gmail.com"
+LONGEST_EMAIL = 2000  # characters; Windows cuts off or refuses a longer link
+TRAY_KEYS = ("connected", "ancMode", "battery", "deviceName", "model")
 EQ_KEYS = ("eqPreset", "eqGains", "eqCustomGains", "eqApoText", "eqOnBuds", "eqWaiting")
 CONTROL_KEYS = {
     "anc_cycle_mask": "ancCycleMask",
@@ -58,7 +67,18 @@ CONTROL_KEYS = {
     "wind_noise": "windNoise",
     "voice_enhancement": "voiceEnhancement",
     "auto_answer": "autoAnswer",
+    "bass_boost": "bassBoost",
+    "smart_volume": "smartVolume",
+    "conversation": "conversation",
+    "head_gestures": "headGestures",
+    "sleep_pause": "sleepPause",
+    "find_phone": "findPhone",
+    "lost_alert": "lostAlert",
+    "swift_pair": "swiftPair",
+    "beep_volume": "beepVolume",
 }
+SETTING_NAMES = {**CONTROL_KEYS, "anc_mode": "ancMode", "dual_enabled": "dualEnabled"}
+SETTING_KEYS = {key: name for name, key in SETTING_NAMES.items()}
 
 
 class BudsControlGUI:
@@ -95,9 +115,15 @@ class BudsControlGUI:
         transport.wants_equalizer = self._is_eq_on_buds
         eq = self._equalizer.load_settings()
         # What the pages show. The names match `state` in state.js.
+        self._trying = set(settings.load("experimental.json").get("on") or ())
+        transport.extras = self._wanted_extras
         self.state = {
             "connected": False,
-            "deviceName": settings.load("device_name.json").get("name") or DEFAULT_NAME,
+            "deviceName": self._device_name(),
+            "model": self._model(),
+            **dict.fromkeys(models.EXTRA_KEYS),
+            "stuck": transport.stuck,
+            "hintsSeen": settings.load("hints.json").get("seen") or [],
             "ancMode": ANCMode.OFF.name,
             "battery": dict(NO_BATTERY),
             "gestures": {},  # empty until the buds have reported them
@@ -117,9 +143,11 @@ class BudsControlGUI:
             "firmware": {},
             "colorId": None,
             "budColor": settings.load("bud_color.json").get("color"),
+            "budLook": settings.load("bud_look.json") or None,
             "eqPreset": eq["preset"],
             "eqGains": eq["gains"],
             "eqCustomGains": eq["custom_gains"],
+            "eqOwn": own_presets.load(),
             "eqApoText": "",
             "hearing": self._hearing.profile,
             "hearingOn": self._hearing.on,
@@ -136,6 +164,7 @@ class BudsControlGUI:
             apply=self._on_synced,
             on_change=self.update_sync,
         )
+        self.model_files = ModelFiles()
         self.updates = Updates(
             on_change=lambda: self._update(update=self.updates.state()),
             on_ready=lambda: threading.Thread(target=self.on_exit, daemon=True).start(),
@@ -147,6 +176,7 @@ class BudsControlGUI:
         )
         self._last_cancelling = ANCMode.ANC_MAX
         self._ringing: threading.Timer | None = None
+        self._hints_guard = threading.Lock()
         self.touch_lock = TouchLock(transport.set_gesture)
         self.auto_modes = AutoModes(
             current=self._auto_values, apply=self._auto_apply, on_change=self.update_auto_modes
@@ -316,9 +346,22 @@ class BudsControlGUI:
         settings.save("bud_color.json", {"color": color})
         self.sync.note("color", color)
 
+    def set_bud_look(self, look: dict | None):
+        """Other earbuds to show in the app, as {name, color}, or None for the real ones."""
+        self.state["budLook"] = look
+        settings.save("bud_look.json", look or {})
+
+    def _device_name(self) -> str:
+        """The one someone gave them, or else what the buds call themselves."""
+        given = settings.load("device_name.json").get("name")
+        return given or self.transport.model or DEFAULT_NAME
+
     def set_device_name(self, name: str):
-        name = name.strip() or DEFAULT_NAME
+        name = name.strip()
+        if name == DEFAULT_NAME:
+            name = ""
         settings.save("device_name.json", {"name": name})
+        name = self._device_name()
         self._update(deviceName=name)
         self.sync.note("name", name)
 
@@ -326,6 +369,8 @@ class BudsControlGUI:
 
     def _is_eq_on_buds(self) -> bool:
         """Also before the first curve is sent, if these buds can keep one."""
+        if not self.state["model"]["known"]:
+            return False
         can = bool(self.state["abilities"].get("eq"))
         return self._buds_eq.active or (self._buds_eq.undecided and can)
 
@@ -377,6 +422,15 @@ class BudsControlGUI:
 
     def _shared_eq(self) -> dict:
         return {"preset": self.state["eqPreset"], "custom": self.state["eqCustomGains"]}
+
+    def set_own_presets(self, presets: list[dict]):
+        self._use_own_presets(presets)
+        self.sync.note("presets", self.state["eqOwn"])
+
+    def _use_own_presets(self, presets):
+        presets = own_presets.clean(presets)
+        own_presets.save(presets)
+        self._update(eqOwn=presets)
 
     def set_eq_on_buds(self, on: bool) -> bool:
         with self._changing_equalizer():
@@ -481,6 +535,13 @@ class BudsControlGUI:
     def finish_welcome(self):
         settings.save("welcome.json", {"seen": True})
 
+    def set_hint_seen(self, name: str, is_seen: bool):
+        """The pages show each hint once, and ask here which ones they have shown."""
+        with self._hints_guard:  # two can arrive at once
+            seen = [one for one in self.state["hintsSeen"] if one != name] + [name] * is_seen
+            settings.save("hints.json", {"seen": seen})
+            self.state["hintsSeen"] = seen
+
     # Sync with the phone
 
     def pair_phone(self):
@@ -489,9 +550,10 @@ class BudsControlGUI:
         hearing = {"profile": self._hearing.profile, "on": self._hearing.on}
         self.sync.pair(
             {  # the value, and whether anyone has chosen it
-                "name": (state["deviceName"], state["deviceName"] != DEFAULT_NAME),
+                "name": (state["deviceName"], bool(settings.load("device_name.json").get("name"))),
                 "color": (state["budColor"], state["budColor"] is not None),
                 "eq": (self._shared_eq(), not flat),
+                "presets": (state["eqOwn"], bool(state["eqOwn"])),
                 "hearing": (hearing, self._hearing.profile is not None),
             }
         )
@@ -509,6 +571,8 @@ class BudsControlGUI:
             self.state["budColor"] = changed["color"]
             settings.save("bud_color.json", {"color": changed["color"]})
             self._update(budColor=changed["color"])
+        if "presets" in changed:
+            self._use_own_presets(changed["presets"])
         if isinstance(eq := changed.get("eq"), dict) and eq.get("preset") in PRESETS:
             custom = clean_gains(eq.get("custom")) or self.state["eqCustomGains"]
             self.state["eqCustomGains"] = custom
@@ -531,6 +595,9 @@ class BudsControlGUI:
 
     def next_mode(self):
         """Cancelling, then transparency, then off."""
+        has = self.state["model"]["has"]
+        if has is not None and "ancMode" not in has:
+            return
         now = ANCMode[self.state["ancMode"]]
         if now.is_anc:
             mode = ANCMode.TRANSPARENCY
@@ -609,6 +676,69 @@ class BudsControlGUI:
     def update_connections(self, dual_enabled: bool, devices: list[dict]):
         self._update(dualEnabled=dual_enabled, devices=devices)
 
+    def _model(self) -> dict:
+        """With the settings under the names that the pages use."""
+        transport = self.transport
+        reported = {SETTING_NAMES.get(name, name) for name in list(transport.reported)}
+        refused = {SETTING_NAMES.get(name, name) for name in list(transport.lacking)}
+        self._trying -= refused
+        return models.for_pages(transport.model, reported, transport.product, self._trying, refused)
+
+    def _wanted_extras(self) -> set[str]:
+        keys = models.extras(self.transport.product) | self._trying
+        return {SETTING_KEYS[key] for key in keys}
+
+    def set_experimental(self, keys: list[str]):
+        """Which settings to show although the buds don't say that they have them."""
+        wanted = {key for key in keys if key in SETTING_KEYS}
+        dropped = [
+            key
+            for key in (self._trying - wanted) & set(models.EXTRA_KEYS)
+            if self.state.get(key) is True
+        ]
+        self._trying = wanted
+        settings.save("experimental.json", {"on": sorted(wanted)})
+        self.transport.allow({SETTING_KEYS[key] for key in wanted})
+        self.update_model()
+        for key in dropped:  # it would stay on in the buds, with nothing left to turn it off
+            if self.set_extra(key, False):
+                self._update(**{key: False})
+        self.transport.ask_extras()
+
+    def set_extra(self, key: str, value) -> bool:
+        if key not in models.EXTRA_KEYS:
+            return False
+        if key == "beepVolume":
+            return self.transport.set_beep_volume(max(1, min(10, int(value))))
+        return self.transport.set_feature(SETTING_KEYS[key], bool(value))
+
+    def update_model(self):
+        transport = self.transport
+        self._update(
+            model=self._model(),
+            deviceName=self._device_name(),
+            stuck=transport.stuck,
+        )
+
+    def report(self) -> str:
+        """For someone who tests a model that isn't known yet."""
+        return "\n".join(
+            [f"Earshot {VERSION} on Windows {platform.version()}", self.transport.report()]
+        )
+
+    def send_report(self) -> str | None:
+        """Opens an email with the report, or one to paste it into. None without an email app."""
+        subject = f"Earshot report: {self.transport.model or 'no earbuds found'}"
+        address = f"mailto:{MAKER}?subject={quote(subject)}&body="
+        email, answer = address + quote(self.report().replace("\n", "\r\n")), "ready"
+        if len(email) > LONGEST_EMAIL:
+            email, answer = address + quote("Press Ctrl+V to paste the report here."), "paste"
+        try:
+            os.startfile(email)
+        except OSError:
+            return None
+        return answer
+
     def update_details(self, details: dict):
         patch = {}
         if "firmware" in details:
@@ -616,7 +746,9 @@ class BudsControlGUI:
         if "color_id" in details:
             patch["colorId"] = details["color_id"]
         if "abilities" in details:
-            patch["abilities"] = details["abilities"]
+            # Other models can have more bands, so their equalizer stays on this PC.
+            keeps_eq = details["abilities"].get("eq") and self.state["model"]["known"]
+            patch["abilities"] = {**details["abilities"], "eq": bool(keeps_eq)}
         self._update(**patch)
         if "abilities" in details:
             self._update(**self._eq_place())
@@ -628,6 +760,10 @@ class BudsControlGUI:
         if self._hwnd:
             ctypes.windll.user32.ShowWindow(self._hwnd, 9)  # SW_RESTORE
             ctypes.windll.user32.SetForegroundWindow(self._hwnd)
+
+    def is_on_screen(self) -> bool:
+        user32 = ctypes.windll.user32
+        return bool(user32.IsWindowVisible(self._hwnd)) and not user32.IsIconic(self._hwnd)
 
     def _on_closing(self) -> bool:
         """Closing the window only hides it; the app stays in the tray."""
@@ -671,8 +807,10 @@ class BudsControlGUI:
         content = {
             "theme": self.theme_for_pages(),
             "deviceName": self.state["deviceName"],
+            "model": self.state["model"],
             "colorId": self.state["colorId"],
             "budColor": self.state["budColor"],
+            "budLook": self.state["budLook"],
             "note": "Preview" if preview else note,
             "battery": {"left": 82, "right": 78, "case": 64} if example else self.state["battery"],
         }

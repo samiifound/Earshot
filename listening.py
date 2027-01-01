@@ -112,7 +112,9 @@ class ListeningLog:
 
     def _add_drain(self, seconds: float, month: str, at: int, battery: dict):
         sides = [s for s in ("left", "right") if battery.get(s) is not None]
-        if not sides or any(battery.get(f"charging_{s}") for s in sides):
+        if not sides or any(
+            battery.get(f"charging_{s}") or battery.get(f"docked_{s}") for s in sides
+        ):
             self._last = None
             return
         level = sum(battery[s] for s in sides) / len(sides)

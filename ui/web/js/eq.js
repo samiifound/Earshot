@@ -1,6 +1,6 @@
 (() => {
   const app = window.BudsApp;
-  const { $, api, state, EQ_PRESETS, makeRuler, springTo, jumpTo, swapWords } = app;
+  const { $, api, state, prefersReducedMotion, makeRuler, springTo, jumpTo, swapWords } = app;
 
   const BANDS = [
     {
@@ -54,6 +54,8 @@
   ];
 
   const eqPresetsEl = $("eq-presets");
+  const presetThumb = document.createElement("span");
+  presetThumb.className = "pills-thumb";
   const eqBandsEl = $("eq-bands");
   let eqPopover = null;
   let eqPopTrigger = null;
@@ -254,16 +256,70 @@
     }
   }
 
+  function movePresetThumb() {
+    const chosen = eqPresetsEl.querySelector(".active");
+    if (!chosen?.offsetWidth) return; // the page isn't open
+    presetThumb.style.width = `${chosen.offsetWidth}px`;
+    presetThumb.style.height = `${chosen.offsetHeight}px`;
+    presetThumb.style.transform = `translate3d(${chosen.offsetLeft}px, ${chosen.offsetTop}px, 0)`;
+  }
+  // When the page opens or its size changes, the highlight is simply there.
+  const presetSizes = new ResizeObserver(() => {
+    presetThumb.classList.add("is-placed");
+    movePresetThumb();
+    void presetThumb.offsetWidth;
+    presetThumb.classList.remove("is-placed");
+  });
+
+  let shownPreset = "";
+  /** The phone has the presets in a line that scrolls. */
+  function showPreset(name) {
+    const chosen = eqPresetsEl.querySelector(".active");
+    if (name === shownPreset || !chosen?.offsetWidth) return;
+    shownPreset = name;
+    const left = chosen.offsetLeft - (eqPresetsEl.clientWidth - chosen.offsetWidth) / 2;
+    eqPresetsEl.scrollTo({ left, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }
+
+  let drawnPresets = "";
+  function drawPresets() {
+    const names = app.presetNames();
+    if (names.join("\n") === drawnPresets) return;
+    drawnPresets = names.join("\n");
+    shownPreset = "";
+    presetSizes.disconnect();
+    eqPresetsEl.replaceChildren(presetThumb);
+    presetSizes.observe(eqPresetsEl);
+    names.forEach((name) => {
+      const b = document.createElement("button");
+      b.className = "pill";
+      b.textContent = name;
+      b.dataset.preset = name;
+      b.addEventListener("click", () => {
+        if (!app.choosePreset(name)) return;
+        renderEqualizer();
+        pushEqToBackend();
+      });
+      eqPresetsEl.appendChild(b);
+      presetSizes.observe(b);
+    });
+  }
+
   function renderEqualizer() {
     renderApoStatus();
     renderPlace();
-    swapWords($("eq-name"), state.eqPreset);
-    $("home-eq-val").textContent = state.eqPreset;
+    const name = app.presetName();
+    swapWords($("eq-name"), name);
+    $("home-eq-val").textContent = name;
+    drawPresets();
     document.querySelectorAll("#eq-presets button").forEach((b) => {
-      const sel = b.dataset.preset === state.eqPreset;
+      const sel = b.dataset.preset === name;
       b.classList.toggle("active", sel);
       b.setAttribute("aria-pressed", String(sel));
     });
+    movePresetThumb();
+    showPreset(name);
+    app.renderOwnPreset();
     heard().forEach((g, idx) => {
       const text = `${g > 0 ? "+" : g < 0 ? "\u2212" : ""}${Math.abs(g).toFixed(1)}`;
       $(`eq-chip-${idx}`).textContent = text;
@@ -276,28 +332,6 @@
   }
 
   function buildEqualizerUI() {
-    eqPresetsEl.innerHTML = "";
-    Object.keys(EQ_PRESETS).forEach((name) => {
-      const b = document.createElement("button");
-      b.className = "pill";
-      b.textContent = name;
-      b.dataset.preset = name;
-      b.addEventListener("click", () => {
-        state.eqPreset = name;
-        if (name !== "Custom") {
-          state.eqGains = [...EQ_PRESETS[name]];
-        } else if (state.eqCustomGains) {
-          state.eqGains = [...state.eqCustomGains];
-        } else {
-          // No saved curve yet: start Custom from whatever is showing.
-          state.eqCustomGains = [...state.eqGains];
-        }
-        renderEqualizer();
-        pushEqToBackend();
-      });
-      eqPresetsEl.appendChild(b);
-    });
-
     eqBandsEl.innerHTML = "";
     BANDS.forEach((meta, idx) => {
       const box = document.createElement("div");
@@ -406,5 +440,5 @@
     pushEqToBackend();
   });
 
-  Object.assign(app, { closeEqPopover, buildEqualizerUI, renderEqualizer });
+  Object.assign(app, { wholeGain, closeEqPopover, buildEqualizerUI, renderEqualizer });
 })();

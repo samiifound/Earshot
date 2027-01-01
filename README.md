@@ -4,7 +4,7 @@
 
 # Earshot
 
-Control your realme Buds Air 7 from Windows and Android, without the realme Link app.
+Control your realme Buds Air 7 from Windows and Android, without the realme Link app. Other realme, OPPO and OnePlus earbuds have early support.
 
 [**Download**](https://github.com/samiifound/Earshot/releases/latest) · [What's new](CHANGELOG.md) · [Report a problem](https://github.com/samiifound/Earshot/issues)
 
@@ -21,14 +21,14 @@ Earshot talks to the earbuds directly over Bluetooth. There is no account, no ad
 | Battery of both earbuds and the case, with the time left | ✓ | ✓ |
 | Noise cancelling (Smart, Max, Moderate, Mild) and transparency | ✓ | ✓ |
 | Wind noise reduction, voice enhancement, volume enhancer, surround sound, game mode, high-definition audio | ✓ | ✓ |
-| Six-band equalizer, kept on the buds so it works on every device | ✓ | ✓ |
+| Six-band equalizer with your own presets, kept on the buds so it works on every device | ✓ | ✓ |
 | Hearing test that tunes the sound to each ear | ✓ ¹ | ✓ ² |
 | Touch controls, touch lock, auto play and pause, auto answer | ✓ | ✓ |
 | See, connect and disconnect the devices your buds use | ✓ | ✓ |
 | Stats: time in your ears, time with sound, battery life | ✓ | ✓ |
 | Find my buds with a loud sound | ✓ | ✓ |
 | Reminder in the evening when they won't last tomorrow | ✓ | ✓ |
-| Your buds in 3D, in their own colour | ✓ | ✓ |
+| Your buds in 3D, in their own colour ([105 models](models/README.md)) | ✓ | ✓ |
 | Sync between PC and phone | ✓ | ✓ |
 | Automatic modes: noise control, equalizer and game mode for each app | ✓ | |
 | Walk-away lock: locks the PC when your buds go out of range | ✓ | |
@@ -76,8 +76,8 @@ The name, colour, equalizer, hearing profile and stats now follow you. Changes s
 
 ## Privacy
 
-- Settings and stats stay on your devices. Nothing is sent to the author or to realme.
-- The only request to the internet asks GitHub whether there is a newer version.
+- Settings and stats stay on your devices. Nothing is sent to the author or to realme, unless you send a report yourself.
+- Earshot only contacts GitHub: to ask whether there is a newer version, and to look for the 3D drawing of a model that didn't come with the app.
 - Sync goes straight from one device to the other in your own network, encrypted with the key from the QR code.
 - On Android, the camera is only used to scan that code. Location is only used if you turn on remembering where the buds disconnected, and the place stays on the phone.
 
@@ -88,7 +88,21 @@ The name, colour, equalizer, hearing profile and stats now follow you. Changes s
 - **The equalizer can't be heard:** turn on "Keep it on your buds" on the Equalizer page.
 - **The Android app closed by itself:** open Settings, press Copy next to "Earshot stopped unexpectedly", and add it to an [issue](https://github.com/samiifound/Earshot/issues).
 
-Earshot is made for the realme Buds Air 7. Other realme earbuds may answer to some of it, but they aren't tested.
+## Other earbuds
+
+Earshot is made for the realme Buds Air 7. Many other earbuds from realme, OPPO and OnePlus speak the same language, so it connects to those too. They are marked as experimental, because I can't test them all. [FEATURES.md](FEATURES.md) lists what each model has.
+
+| | Battery, touch controls, switches | Noise control | Equalizer |
+| --- | :---: | :---: | :---: |
+| realme Buds Air 7 | ✓ | ✓ | On the buds |
+| Other realme and DIZO | What they report | What they report | On the phone or PC |
+| OPPO and OnePlus | What they report | Over 40 models | On the phone or PC |
+
+OPPO and OnePlus number their noise modes in a different way for each model. Earshot goes by the product number that the earbuds report, and leaves noise control out for a number it doesn't know. The list is in `models.py`. These earbuds only change their mode while at least one is in your ear.
+
+[FEATURES.md](FEATURES.md) lists the settings of each model, and which ones an owner has confirmed.
+
+**Help to add yours:** connect them, press **Send** next to Report (Device details on Windows, Settings and then About on Android), and send the email that opens. You can also press **Copy** and paste it into an [issue](https://github.com/samiifound/Earshot/issues). It has the model, what the buds answered and how the connection went. Bluetooth addresses and the names of your other devices are left out.
 
 ## Build it yourself
 
@@ -113,7 +127,7 @@ python -m PyInstaller --noconfirm "Earshot Setup.spec"
 
 1. Raise the version in `version.py`, `android/app/build.gradle` (also `versionCode`) and `android/app/src/main/res/values/strings.xml`.
 2. Build both apps, and sign the APK with the same key as before.
-3. Make a release with the version as its tag, such as `v3.0.0`, and attach `Earshot Setup.exe` and `Earshot.apk` under exactly those names. The apps look for them.
+3. Make a release with the version as its tag, such as `v4.0.0`, and attach `Earshot Setup.exe` and `Earshot.apk` under exactly those names. The apps look for them.
 
 ## Where things are
 
@@ -124,9 +138,10 @@ python -m PyInstaller --noconfirm "Earshot Setup.spec"
 | --- | --- |
 | `app.py` | Starts everything and connects the parts |
 | `bluetooth_transport.py`, `buds_protocol.py` | The connection to the earbuds and its messages |
+| `paired_buds.py`, `models.py` | Which earbuds are paired, and what each model can do |
 | `gui.py`, `bridge.py` | The windows, and the methods their pages can call |
 | `tray_app.py`, `connect_card.py`, `walk_lock.py` | Tray icon, connection card, walk-away lock |
-| `buds_equalizer.py`, `hearing.py` | The equalizer on the buds, and the hearing profile |
+| `buds_equalizer.py`, `own_presets.py`, `hearing.py` | The equalizer on the buds, your own presets, and the hearing profile |
 | `wifi_sync.py`, `sync_data.py` | Sync with the phone: the connection, and what is shared |
 | `shortcuts.py`, `charge_reminder.py` | Keyboard shortcuts, and the reminder in the evening |
 | `auto_modes.py`, `sound_apps.py` | Automatic modes, and which apps are playing sound |
@@ -134,8 +149,10 @@ python -m PyInstaller --noconfirm "Earshot Setup.spec"
 | `battery.py`, `settings.py`, `windows.py` | Time left, saved settings, Windows theme and start-up |
 | `ui/eq_backend.py` | Equalizer APO |
 | `ui/web` | The pages: HTML, CSS and JavaScript |
-| `updates.py` | New versions from GitHub |
+| `updates.py`, `model_files.py` | New versions from GitHub, and the 3D drawing for each model |
 | `setup_wizard.py` | The installer |
+| `uninstaller.py` | The uninstaller |
+| `installation.py` | Where the app lives on a PC, for both of them |
 | `icon_gen.py`, `version_resource.py` | Draws the icons, and puts the version into the files that are built |
 
 </details>
@@ -149,23 +166,27 @@ Java files are in `android/app/src/main/java/io/github/samiifound/earshot`, and 
 | --- | --- |
 | `EarshotApp.java` | What the app knows about the earbuds, saved settings and alerts |
 | `Link.java`, `Protocol.java` | The connection to the earbuds and its messages |
+| `Models.java` | What each model of earbuds can do |
 | `MainActivity.java` | The screen, and the methods its page can call |
 | `StatusService.java`, `NoiseTile.java`, `BudsWidget.java` | The notification, quick settings tile and widget |
 | `Modes.java` | The names of the noise modes |
 | `BluetoothReceiver.java` | Hears when the earbuds connect, also while the app is closed |
-| `Equalizer.java`, `BudsEqualizer.java` | The equalizer on this phone and on the buds |
+| `Equalizer.java`, `BudsEqualizer.java`, `OwnPresets.java` | The equalizer on this phone and on the buds, and your own presets |
 | `ListeningLog.java`, `Stats.java` | Time in your ears, listening time and battery life |
 | `SyncServer.java`, `Seal.java`, `SyncData.java` | Sync with the PC: the connection, its encryption, and what is shared |
 | `LastSeen.java` | Where the buds disconnected |
 | `ChargeReminder.java`, `ReminderReceiver.java` | The reminder in the evening |
 | `Updates.java`, `UpdateReceiver.java` | New versions from GitHub |
+| `ModelFiles.java` | The 3D drawing for each model |
 | `TimeLeft.java`, `Battery.java`, `LastCrash.java` | Time left, battery levels, and the reason of a crash |
 
 </details>
 
-`3D buds` has the models for Blender and as GLB, and `logo` has the logo and icon.
+`models` has the drawings that both apps are built with, `3D buds` has the Buds Air 7 for Blender and as GLB, and `logo` has the logo and icon.
 
 ## Credits
+
+Made by [Sami](https://samiii.framer.website).
 
 | Used in Earshot | License |
 | --- | --- |

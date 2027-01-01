@@ -52,9 +52,7 @@
     show(
       "choose",
       updating ? "Update" : "Earshot",
-      updating
-        ? `Earshot ${state.version} is ready to install`
-        : "For realme Buds Air 7 on Windows",
+      updating ? `Earshot ${state.version} is ready to install` : "",
     );
     $("next").textContent = updating ? "Update" : "Install";
   }

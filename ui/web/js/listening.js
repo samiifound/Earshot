@@ -172,7 +172,7 @@
       }),
     );
     $("listen-battery-note").textContent = months.length
-      ? "How long a full charge lasts, measured while you listen. New buds last about 7h\u200930m with noise cancelling and 13h without."
+      ? `How long a full charge lasts, measured while you listen.${state.model.known ? " New buds last about 7h\u200930m with noise cancelling and 13h without." : ""}`
       : "Appears once you've used about 15% of a charge while listening.";
   }
 

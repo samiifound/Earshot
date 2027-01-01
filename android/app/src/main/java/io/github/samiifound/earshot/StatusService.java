@@ -30,20 +30,34 @@ public class StatusService extends Service implements EarshotApp.Watcher {
     private EarshotApp app;
     private String shown = "";
     private boolean ending;
-    private int lastStart;
+    private boolean isShown; // the notification
     private static StatusService running;
 
+    /**
+     * An ordinary start, although the service then shows a notification. After startForegroundService
+     * Android closes the whole app if the notification can't be shown, for example because the app
+     * was closed at that moment. This way only the notification is missing.
+     */
     static void start(Context context) {
+        if (running != null && running.isShown) {
+            running.onChanged();
+            return;
+        }
         try {
-            context.startForegroundService(new Intent(context, StatusService.class));
+            context.startService(new Intent(context, StatusService.class));
         } catch (RuntimeException e) { // Android decides when apps may start one from the background
             Log.i("Earshot", "Couldn't start the notification: " + e.getMessage());
         }
     }
 
-    /** Ends it, unless Android is just about to start it again. */
     static void stop() {
-        if (running != null) running.stopSelf(running.lastStart);
+        if (running != null) running.finish();
+    }
+
+    /** From here on, a new start makes a new notification. */
+    private void finish() {
+        isShown = false;
+        stopSelf();
     }
 
     @Override
@@ -56,7 +70,6 @@ public class StatusService extends Service implements EarshotApp.Watcher {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        lastStart = startId;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(ID, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
@@ -65,9 +78,11 @@ public class StatusService extends Service implements EarshotApp.Watcher {
             }
         } catch (RuntimeException e) {
             Log.w("Earshot", "Couldn't show the notification", e);
-            stopSelf(startId);
+            isShown = false;
+            stopSelf();
             return START_NOT_STICKY;
         }
+        isShown = true;
         if (intent != null && SET_NOISE.equals(intent.getAction())) {
             app.setNoise(intent.getStringExtra(MODE), null);
         }
@@ -88,15 +103,14 @@ public class StatusService extends Service implements EarshotApp.Watcher {
         String now = title() + text() + app.mode();
         if (now.equals(shown)) return;
         shown = now;
-        getSystemService(NotificationManager.class).notify(ID, build());
+        if (isShown) getSystemService(NotificationManager.class).notify(ID, build());
     }
 
     private final Runnable end = new Runnable() {
         @Override
         public void run() {
-            // Never without the number: a start that is still on its way would crash the app.
-            stopSelf(lastStart);
             ending = false;
+            finish();
         }
     };
 
@@ -125,7 +139,7 @@ public class StatusService extends Service implements EarshotApp.Watcher {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setOngoing(true);
-        if (app.isConnected()) {
+        if (app.isConnected() && app.canSetNoise()) {
             builder.setSubText(getString(Modes.label(app.mode())));
             builder.addAction(action(1, app.lastCancelling(), R.string.mode_cancelling));
             builder.addAction(action(2, "TRANSPARENCY", R.string.mode_transparency));
@@ -139,7 +153,7 @@ public class StatusService extends Service implements EarshotApp.Watcher {
 
     private Notification.Action action(int code, String mode, int label) {
         Intent intent = new Intent(this, StatusService.class).setAction(SET_NOISE).putExtra(MODE, mode);
-        PendingIntent pending = PendingIntent.getForegroundService(this, code, intent,
+        PendingIntent pending = PendingIntent.getService(this, code, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Icon icon = Icon.createWithResource(this, R.drawable.ic_mark);
         return new Notification.Action.Builder(icon, getString(label), pending).build();
@@ -148,6 +162,7 @@ public class StatusService extends Service implements EarshotApp.Watcher {
     @Override
     public void onDestroy() {
         running = null;
+        isShown = false;
         app.unwatch(this);
         main.removeCallbacks(end);
         super.onDestroy();

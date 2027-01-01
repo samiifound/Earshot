@@ -14,6 +14,8 @@ final class Modes {
                 return R.string.mode_max;
             case "ANC_SMART":
                 return R.string.mode_smart;
+            case "ANC_ADAPTIVE":
+                return R.string.mode_adaptive;
             case "TRANSPARENCY":
                 return R.string.mode_transparency;
             default:

@@ -10,9 +10,10 @@
     GESTURE_LABELS,
     GESTURE_OPTIONS,
     ANC_CYCLE_BITS,
-    COLORS,
-    colorOf,
+    colorName,
     renderColor,
+    hasNoise,
+    renderModel,
     renderListening,
     renderShare,
     renderUpdate,
@@ -74,7 +75,17 @@
       if (ok === false) {
         state[key] = p.accepted;
         render();
-        app.showToast("Couldn't update. Try again.");
+        // OPPO and OnePlus buds only change their noise mode while they are worn.
+        const unworn = key === "ancMode" && !state.model.known;
+        const explain = () =>
+          app.showToast(
+            unworn
+              ? "Put an earbud in your ear, then try again."
+              : app.has(key)
+                ? "Couldn't update. Try again."
+                : "These earbuds don't have this setting.",
+          );
+        setTimeout(explain, 200); // by then the page knows if the buds don't have it
       }
     };
     Promise.resolve(call()).then(settle, () => settle(false));
@@ -121,9 +132,9 @@
     return mins;
   }
 
-  function renderLane(slot, pct, charging, note) {
+  function renderLane(slot, pct, charging, docked, note) {
     const known = pct != null;
-    const low = known && pct <= LOW && !charging;
+    const low = known && pct <= LOW && !charging && !docked;
     const lane = $(`lane-${slot}`);
     lane.classList.toggle("is-charging", !!charging);
     lane.classList.toggle("is-low", low);
@@ -138,7 +149,15 @@
     else swapWords(val, "Not available");
     swapWords(
       $(`batt-${slot}-est`),
-      charging ? "Charging" : low ? `Low${note ? `, ${note.replace("Under ", "<")}` : ""}` : note,
+      charging
+        ? "Charging"
+        : docked
+          ? pct === 100
+            ? "Fully charged"
+            : "In the case"
+          : low
+            ? `Low${note ? `, ${note.replace("Under ", "<")}` : ""}`
+            : note,
     );
   }
 
@@ -158,6 +177,11 @@
       text: "Open the case and hold its button until the light blinks, then choose them in Bluetooth settings.",
       button: "Bluetooth settings",
     },
+    stuck: {
+      title: "Can't reach your buds",
+      text: "They are connected, but another app may be using them. Close realme Link, then try again.",
+      button: "Try again",
+    },
     unsupported: { title: "No Bluetooth", text: "This device can't connect to earbuds." },
   };
   Object.assign(app, { MISSING });
@@ -175,17 +199,24 @@
     const on = state.connected;
     const minutes = {};
     ["left", "right"].forEach((side) => {
-      const live = on && b[side] > 0 && !b[`charging_${side}`];
+      const live = on && b[side] > 0 && !b[`charging_${side}`] && !b[`docked_${side}`];
       minutes[side] = steadyMinutes(side, live ? state.batteryEstimate[side] : null);
       const time = formatMinutes(minutes[side]);
       renderLane(
         side,
         b[side],
         b[`charging_${side}`],
+        b[`docked_${side}`] && b[side] != null,
         time || (on && b[side] == null ? "Take it out to read" : ""),
       );
     });
-    renderLane("case", b.case, b.charging_case, on && b.case == null ? "Open it to read" : "");
+    renderLane(
+      "case",
+      b.case,
+      b.charging_case,
+      false,
+      on && b.case == null ? "Open it to read" : "",
+    );
 
     const buds = [b.left, b.right].filter((v) => v != null);
     const lowest = buds.length ? Math.min(...buds) : null;
@@ -214,13 +245,22 @@
 
     const mins = [minutes.left, minutes.right].filter((v) => v != null);
     const budCharging = b.charging_left || b.charging_right;
+    const docked = {
+      left: !!(b.charging_left || b.docked_left),
+      right: !!(b.charging_right || b.docked_right),
+    };
+    const anyDocked = docked.left || docked.right;
     swapWords(
       $("home-avg-est"),
       mins.length
         ? formatMinutes(Math.min(...mins))
         : on && budCharging
           ? "Charging"
-          : "Not available",
+          : on && anyDocked
+            ? lowest === 100
+              ? "Fully charged"
+              : "In the case"
+            : "Not available",
     );
 
     const charging = budCharging || b.charging_case;
@@ -238,14 +278,14 @@
     const stage = $("home-stage");
     stage.classList.toggle("is-on", on);
     // If the lid closes over the buds, let it finish before the circles come back.
-    if (on) stage.classList.toggle("was-docked", !!budCharging);
+    if (on) stage.classList.toggle("was-docked", anyDocked);
     stage.classList.toggle("no-left", on && b.left == null && b.right != null);
     stage.classList.toggle("no-right", on && b.right == null && b.left != null);
-    // Charging buds are sitting in the case, so that's where they are shown.
+    // Buds that are sitting in the case are shown in it.
     homeBuds.show(
       on,
       { left: b.left != null || b.right == null, right: b.right != null || b.left == null },
-      { left: !!b.charging_left, right: !!b.charging_right },
+      docked,
     );
     homeBuds.setCaseLight(b.case != null && b.case <= LOW && !b.charging_case);
     homeBuds.setStatus(tone);
@@ -259,6 +299,7 @@
     ANC_MODERATE: ["Moderate", "Balanced for most places."],
     ANC_MAX: ["Max", "As quiet as it gets."],
     ANC_SMART: ["Smart", "Adapts to the noise around you."],
+    ANC_ADAPTIVE: ["Adaptive", "Moves between cancelling and transparency by itself."],
     TRANSPARENCY: ["Transparency", "Lets the outside in."],
     OFF: ["Off", "No cancelling, just your music."],
   };
@@ -281,10 +322,12 @@
     sendSetting("ancMode", modeName, renderAncMode, () => api()?.set_anc_mode(modeName));
   }
 
+  const adjustsItself = (mode) => mode === "ANC_SMART" || mode === "ANC_ADAPTIVE";
+
   // Smart has no fixed strength, so the playhead wanders instead of resting.
   let drifting = false;
   function drift(now) {
-    if (state.ancMode !== "ANC_SMART" || !onScreen("noise_control") || prefersReducedMotion()) {
+    if (!adjustsItself(state.ancMode) || !onScreen("noise_control") || prefersReducedMotion()) {
       drifting = false;
       return;
     }
@@ -302,24 +345,27 @@
   function renderAncMode() {
     const m = MODES[state.ancMode] ? state.ancMode : "OFF";
     const isAnc = m.startsWith("ANC_");
-    const smart = m === "ANC_SMART";
+    const smart = adjustsItself(m);
     if (isAnc) state.lastAncLevel = m;
     if (LEVELS.includes(m)) fixedLevel = m;
     const group = isAnc ? "cancelling" : m === "TRANSPARENCY" ? "transparency" : "off";
-    const [name, about] = MODES[m];
+    const oneLevel = isAnc && state.model.levels.length === 1;
+    const [name, about] = oneLevel ? ["Cancelling", "Keeps the noise around you out."] : MODES[m];
 
     swapWords($("home-anc-val"), name);
     swapWords($("nc-strength-big"), name);
     swapWords($("nc-strength-sub"), about);
     setSegment("nc-segmented", "nc-thumb", (d) => d.ncGroup === group);
+    renderWelcome();
 
     $("nc-strength-wrap").classList.toggle("is-idle", !isAnc);
     $("nc-strength-wrap").classList.toggle("is-smart", smart);
-    setSwitch("sw-smart", smart);
+    setSwitch("sw-smart", m === "ANC_SMART");
+    setSwitch("sw-adaptive", m === "ANC_ADAPTIVE");
     strength.setAttribute("aria-valuenow", String(LEVELS.indexOf(fixedLevel)));
     strength.setAttribute(
       "aria-valuetext",
-      smart ? "Smart, adjusts by itself" : MODES[fixedLevel][0],
+      smart ? `${name}, adjusts by itself` : MODES[fixedLevel][0],
     );
     document.querySelectorAll(".stepper-lvl").forEach((btn) => {
       const sel = btn.dataset.ancLevel === m;
@@ -333,17 +379,25 @@
     else springTo("anc", smart ? 0.5 : LEVELS.indexOf(fixedLevel) / 2, drawStrength);
   }
 
-  document.querySelectorAll("#nc-segmented .segmented-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const g = btn.dataset.ncGroup;
-      selectAncMode(
-        g === "cancelling" ? state.lastAncLevel : g === "transparency" ? "TRANSPARENCY" : "OFF",
-      );
-    });
-  });
+  function chooseNoise(group) {
+    selectAncMode(
+      group === "cancelling"
+        ? state.lastAncLevel
+        : group === "transparency"
+          ? "TRANSPARENCY"
+          : "OFF",
+    );
+  }
+  Object.assign(app, { chooseNoise });
+  document
+    .querySelectorAll("#nc-segmented .segmented-btn")
+    .forEach((btn) => btn.addEventListener("click", () => chooseNoise(btn.dataset.ncGroup)));
   document.querySelectorAll(".stepper-lvl").forEach((btn) => {
     btn.addEventListener("click", () => selectAncMode(btn.dataset.ancLevel));
   });
+  $("sw-adaptive").addEventListener("click", () =>
+    selectAncMode(state.ancMode === "ANC_ADAPTIVE" ? fixedLevel : "ANC_ADAPTIVE"),
+  );
   $("sw-smart").addEventListener("click", () =>
     selectAncMode(state.ancMode === "ANC_SMART" ? fixedLevel : "ANC_SMART"),
   );
@@ -386,8 +440,8 @@
     ["sw-hi-res", "hiRes"],
   ];
   function renderSoundEffects() {
-    $("row-wind").hidden = state.windNoise == null;
-    $("row-voice").hidden = state.voiceEnhancement == null;
+    $("row-wind").hidden = !app.shows("windNoise");
+    $("row-voice").hidden = !app.shows("voiceEnhancement");
     EFFECTS.forEach(([id, key]) => setSwitch(id, state[key]));
   }
   EFFECTS.forEach(([id, key]) => {
@@ -400,24 +454,26 @@
   // Device controls
 
   const gestureSelects = {};
+  const gestureOptions = []; // the gesture, and what its menu lists
   const GESTURE_ROW_TITLES = {
+    single: "single tap action",
     double: "double-tap action",
     triple: "triple-tap action",
     hold: "touch and hold action",
+    long: "longer hold action",
+    slide: "swipe action",
   };
 
   ["left", "right"].forEach((side) => {
-    ["double", "triple", "hold"].forEach((gKey) => {
+    Object.keys(GESTURE_ROW_TITLES).forEach((gKey) => {
       const fullKey = `${side}:${gKey}`;
       const mountEl = $(`select-${side}-${gKey}`);
       const rowEl = document.querySelector(
         `[data-gesture-side="${side}"][data-gesture-key="${gKey}"]`,
       );
 
-      const options = GESTURE_OPTIONS[gKey].map((code) => ({
-        value: code,
-        label: GESTURE_LABELS[code],
-      }));
+      const options = [];
+      gestureOptions.push([gKey, options]);
 
       gestureSelects[fullKey] = createSelect({
         mountEl,
@@ -440,7 +496,7 @@
           gKey !== "hold"
             ? null
             : (optVal) => {
-                if (optVal !== 0x08) return null;
+                if (optVal !== 0x08 || !hasNoise() || !app.has("ancCycleMask")) return null;
                 const cycleBox = document.createElement("div");
                 cycleBox.className = "select-cycle-group";
                 ANC_CYCLE_BITS.forEach(({ bit, label }) => {
@@ -489,7 +545,25 @@
     });
   });
 
+  // Leaves out what these buds can't do.
+  function fillGestureOptions() {
+    const canDo = (code) =>
+      code === 0x08 ? hasNoise() : code === 0x11 ? app.has("gameMode") : true;
+    gestureOptions.forEach(([gKey, options]) => {
+      const { touches, refusedTouches } = state.model;
+      const codes = (touches?.[gKey] ?? GESTURE_OPTIONS[gKey])
+        .filter(canDo)
+        .filter((code) => !refusedTouches?.[gKey]?.includes(code));
+      options.splice(
+        0,
+        options.length,
+        ...codes.map((code) => ({ value: code, label: GESTURE_LABELS[code] })),
+      );
+    });
+  }
+
   function renderDeviceControls() {
+    fillGestureOptions();
     const { touchLock, gestures } = state;
     Object.entries(gestureSelects).forEach(([key, select]) =>
       select.setValue(touchLock?.[key] ?? gestures[key]),
@@ -499,11 +573,11 @@
       col.inert = !!touchLock;
     });
     setSwitch("sw-in-ear", state.inEar);
-    $("row-auto-answer").hidden = state.autoAnswer == null;
+    $("row-auto-answer").hidden = !app.shows("autoAnswer");
     setSwitch("sw-auto-answer", state.autoAnswer);
   }
 
-  const TAPS = { double: 2, triple: 3, hold: 0 };
+  const TAPS = { single: 1, double: 2, triple: 3, hold: 0, long: 0, slide: 1 };
   // The side whose settings are showing comes forward.
   const pairBuds = makeBuds($("controls-buds"), {
     scale: 4.7,
@@ -764,6 +838,7 @@
       app.showToast("Hold an empty spot on your home screen, then choose Widgets.");
   });
   $("btn-website").addEventListener("click", () => api()?.open_website());
+  $("btn-maker").addEventListener("click", () => api()?.open_maker());
 
   $("btn-reconnect").addEventListener("click", (e) => {
     api()?.reconnect();
@@ -864,11 +939,14 @@
 
   // Device details
 
+  app.copyReportText = () => api()?.copy_report();
+
   function renderDetails() {
     const { left, right, case: box } = state.firmware;
     const buds = left && right && left !== right ? `Left ${left}, right ${right}` : left || right;
     renderColor();
-    $("settings-color").textContent = COLORS[colorOf(state)] ?? "Choose the one you have";
+    app.renderLooks?.();
+    $("settings-color").textContent = colorName(state) ?? "Choose the one you have";
     Object.entries({ firmware: buds, "case-firmware": box }).forEach(([id, text]) => {
       const el = $(`details-${id}`);
       el.textContent = text || "Not available";
@@ -945,10 +1023,16 @@
     renderBattery();
     renderEqualizer();
     renderDeviceControls();
+    $("btn-add-tile").closest(".row").hidden = !hasNoise();
+    renderModel();
+    app.renderExperimental?.();
+    app.renderHint?.();
     renderUpdate();
     renderConnections();
     renderDetails();
   }
+
+  document.addEventListener("buds:model", renderAll);
 
   setSegment("listen-segmented", "listen-thumb", (d) => d.days === "7");
   buildEqualizerUI();
@@ -961,7 +1045,8 @@
       renameModal.classList.remove("open");
       return true;
     }
-    if (app.closeScanner() || app.closeWelcome() || app.closeHearing()) return true;
+    if (app.closeScanner() || app.closeWelcome() || app.closeHearing() || app.closePreset())
+      return true;
     if (app.closeActiveSelect() || app.closeEqPopover()) return true;
     if (state.page === "home") return false;
     app.navigateTo(app.parentOf(state.page) ?? "home");

@@ -129,6 +129,8 @@
   });
 
   let navToken = 0;
+  const PARENTS = { experimental: "app_settings", looks: "experimental" }; // pages without a button
+  const rootOf = (page) => (PARENTS[page] ? rootOf(PARENTS[page]) : page);
 
   function navigateTo(pageKey) {
     const nextPage = $(`page-${pageKey}`);
@@ -140,13 +142,14 @@
     app.closeEqPopover?.();
     closeSidebarOverlay();
 
+    const button = rootOf(pageKey);
     navItems.forEach((btn) => {
-      const active = btn.dataset.page === pageKey;
+      const active = btn.dataset.page === button;
       btn.classList.toggle("active", active);
       if (active) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     });
-    moveNavHighlight(navItems.find((b) => b.dataset.page === pageKey));
+    moveNavHighlight(navItems.find((b) => b.dataset.page === button));
 
     document.dispatchEvent(new CustomEvent("buds:page"));
 

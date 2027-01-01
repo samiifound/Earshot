@@ -51,6 +51,7 @@
   function renderShortcuts() {
     app.setSwitch("sw-shortcuts", state.shortcuts);
     $("shortcut-options").inert = !state.shortcuts;
+    $("keys-noise").closest(".row").hidden = !app.hasNoise();
     document.querySelectorAll("[data-shortcut]").forEach((btn) => {
       const name = btn.dataset.shortcut;
       const keys = state.shortcutKeys[name];

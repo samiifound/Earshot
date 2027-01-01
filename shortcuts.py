@@ -8,7 +8,7 @@ from ctypes import wintypes
 import settings
 
 FILE = "shortcuts.json"
-ALT, CTRL, SHIFT, WIN = 1, 2, 4, 8
+ALT, CTRL, SHIFT = 1, 2, 4
 NO_REPEAT = 0x4000
 WM_HOTKEY, WM_APP = 0x0312, 0x8000
 F1, F24 = 0x70, 0x87

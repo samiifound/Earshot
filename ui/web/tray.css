@@ -259,3 +259,12 @@ button {
     transition: none !important;
   }
 }
+
+/* Room for five of them on one line */
+.anc-levels:has([data-lvl="ANC_ADAPTIVE"]:not([hidden])) {
+  grid-template-columns: repeat(5, auto);
+}
+.anc-levels:has([data-lvl="ANC_ADAPTIVE"]:not([hidden])) .anc-pill {
+  padding-inline: 7px;
+  font-size: 12px;
+}

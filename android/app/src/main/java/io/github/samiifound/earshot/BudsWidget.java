@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.format.DateUtils;
+import android.util.Log;
 import android.util.SizeF;
 import android.util.TypedValue;
 import android.view.View;
@@ -44,11 +45,20 @@ public class BudsWidget extends AppWidgetProvider {
         String now = app.isConnected() + app.mode() + battery.left + battery.right + battery.box
                 + app.caseLevel() + caseLabel(app);
         if (now.equals(shown)) return;
-        shown = now;
-        draw(app);
+        if (draw(app)) shown = now;
     }
 
-    private static void draw(EarshotApp app) {
+    private static boolean draw(EarshotApp app) {
+        try {
+            drawAll(app);
+            return true;
+        } catch (RuntimeException e) { // the home screen doesn't answer; the next change tries again
+            Log.w("Earshot", "Couldn't draw the widget", e);
+            return false;
+        }
+    }
+
+    private static void drawAll(EarshotApp app) {
         AppWidgetManager manager = AppWidgetManager.getInstance(app);
         ComponentName widget = new ComponentName(app, BudsWidget.class);
         if (manager == null || manager.getAppWidgetIds(widget).length == 0) return;

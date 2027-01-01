@@ -9,9 +9,12 @@ import sound_apps
 import windows
 from buds_protocol import ANCMode
 
+TEST_VOLUME, VOLUME_MARGIN = 0.5, 0.1
+
 
 class Bridge:
     def __init__(self, gui):
+        self._own_volume: float | None = None  # from before the hearing test
         self._gui = gui  # the underscore keeps pywebview from exposing it to the pages
 
     def _send(self, key: str, value, setter) -> bool:
@@ -45,6 +48,12 @@ class Bridge:
 
     def refresh_touch_controls(self):
         self._gui.transport.refresh_touch_controls()
+
+    def report(self) -> str:
+        return self._gui.report()
+
+    def send_report(self) -> str | None:
+        return self._gui.send_report()
 
     def refresh_details(self):
         self._gui.transport.refresh_details()
@@ -85,6 +94,12 @@ class Bridge:
     def set_touch_lock(self, enabled: bool) -> bool:
         return self._gui.set_touch_lock(enabled)
 
+    def set_extra(self, key: str, value) -> bool:
+        return self._send(key, value, lambda value: self._gui.set_extra(key, value))
+
+    def set_experimental(self, keys: list[str]):
+        self._gui.set_experimental(keys)
+
     def set_dual_connection(self, enabled: bool) -> bool:
         return self._send("dualEnabled", enabled, self._gui.transport.set_dual_connection)
 
@@ -107,6 +122,9 @@ class Bridge:
         self._gui.note_equalizer()
         return {"status": status}
 
+    def set_own_presets(self, presets: list[dict]):
+        self._gui.set_own_presets(presets)
+
     def set_eq_on_buds(self, on: bool) -> bool:
         return self._gui.set_eq_on_buds(on)
 
@@ -121,8 +139,34 @@ class Bridge:
         self._gui.test_hearing(True)
         return True
 
+    def is_test_volume(self) -> bool:
+        """Whether the volume suits the hearing test. True if Windows won't tell."""
+        try:
+            level, is_muted = sound_apps.volume()
+        except OSError:
+            return True
+        return not is_muted and abs(level - TEST_VOLUME) <= VOLUME_MARGIN
+
+    def set_test_volume(self) -> bool:
+        try:
+            before, _ = sound_apps.volume()
+            sound_apps.set_volume(TEST_VOLUME)
+        except OSError:
+            return False
+        self._own_volume = before
+        return True
+
     def stop_hearing_test(self):
         self._gui.test_hearing(False)
+        before, self._own_volume = self._own_volume, None
+        if before is None:
+            return
+        try:
+            # Someone who changed it during the test keeps what they chose.
+            if abs(sound_apps.volume()[0] - TEST_VOLUME) < 0.02:
+                sound_apps.set_volume(before)
+        except OSError as exc:
+            print(f"[Hearing] Couldn't put the volume back: {exc}")
 
     def set_hearing(self, profile: dict | None, on: bool) -> bool:
         return self._gui.set_hearing(profile, on)
@@ -133,11 +177,20 @@ class Bridge:
     def stop_sync(self):
         self._gui.sync.stop_syncing()
 
+    def set_hint_seen(self, name: str, is_seen: bool):
+        self._gui.set_hint_seen(name, is_seen)
+
     def finish_welcome(self):
         self._gui.finish_welcome()
 
     def open_bluetooth(self):
         os.startfile("ms-settings:bluetooth")
+
+    def open_website(self):
+        os.startfile("https://github.com/samiifound/Earshot")
+
+    def open_maker(self):
+        os.startfile("https://samiii.framer.website")
 
     def set_shortcuts(self, enabled: bool) -> bool:
         return self._gui.shortcuts.set_enabled(enabled)
@@ -156,6 +209,16 @@ class Bridge:
 
     def set_device_name(self, name: str):
         self._gui.set_device_name(name)
+
+    def get_model(self, name: str, product: str | None = None) -> dict | None:
+        """How to draw this model. A new one may have to be downloaded first."""
+        return self._gui.model_files.get(name, product)
+
+    def list_models(self) -> list[dict]:
+        return self._gui.model_files.list()
+
+    def set_bud_look(self, look: dict | None):
+        self._gui.set_bud_look(look)
 
     def set_bud_color(self, color: str | None):
         self._gui.set_bud_color(color)

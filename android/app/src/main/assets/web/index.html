@@ -15,7 +15,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </button>
         <div class="topbar-text">
-          <h1 id="topbar-title" class="topbar-title">realme Buds Air 7</h1>
+          <h1 id="topbar-title" class="topbar-title">Your earbuds</h1>
           <div id="topbar-status" class="topbar-status">
             <span id="topbar-dot" class="status-dot"></span>
             <span id="topbar-status-text">Not connected</span>
@@ -191,9 +191,14 @@
               <div id="nc-strength-wrap" class="strength">
                 <div class="strength-head">
                   <span class="row-title">Cancelling strength</span>
-                  <label class="inline-switch"
-                    ><span>Smart</span><button id="sw-smart" class="pill-switch" role="switch" aria-checked="false" aria-label="Smart strength"></button
-                  ></label>
+                  <div class="strength-auto">
+                    <label class="inline-switch"
+                      ><span>Adaptive</span><button id="sw-adaptive" class="pill-switch" role="switch" aria-checked="false" aria-label="Adaptive"></button
+                    ></label>
+                    <label class="inline-switch"
+                      ><span>Smart</span><button id="sw-smart" class="pill-switch" role="switch" aria-checked="false" aria-label="Smart strength"></button
+                    ></label>
+                  </div>
                 </div>
                 <div
                   id="nc-strength-meter"
@@ -257,6 +262,7 @@
                 <button id="sw-hi-res" class="pill-switch" role="switch" aria-checked="false" aria-label="High-definition audio"></button>
               </div>
             </div>
+            <p id="sound-none" class="footnote" hidden></p>
           </div>
         </section>
 
@@ -285,6 +291,9 @@
                 </svg>
                 <div id="eq-bands" class="eq-bands"></div>
               </div>
+              <div id="eq-own" class="eq-own" hidden>
+                <button id="btn-eq-own" class="btn"></button>
+              </div>
             </div>
             <div class="rows rise" style="--i: 2">
               <div class="row" id="row-eq-buds" hidden>
@@ -294,7 +303,7 @@
                 </div>
                 <button id="sw-eq-buds" class="pill-switch" role="switch" aria-checked="false" aria-label="Keep it on your buds"></button>
               </div>
-              <div class="row" id="row-hearing">
+              <div class="row">
                 <div class="row-text">
                   <div class="row-title">Hearing profile</div>
                   <div id="hearing-hint" class="row-hint"></div>
@@ -322,6 +331,10 @@
                 <button class="segmented-btn" data-side="right" role="tab" aria-selected="false">Right</button>
               </div>
               <div class="bud-col" data-side="left">
+                <div class="tap-row" data-gesture-side="left" data-gesture-key="single" hidden>
+                  <span class="tap-name">Single tap</span>
+                  <div id="select-left-single"></div>
+                </div>
                 <div class="tap-row" data-gesture-side="left" data-gesture-key="double">
                   <span class="tap-name">Double-tap</span>
                   <div id="select-left-double"></div>
@@ -334,8 +347,20 @@
                   <span class="tap-name">Touch and hold</span>
                   <div id="select-left-hold"></div>
                 </div>
+                <div class="tap-row" data-gesture-side="left" data-gesture-key="long" hidden>
+                  <span class="tap-name">Hold longer</span>
+                  <div id="select-left-long"></div>
+                </div>
+                <div class="tap-row" data-gesture-side="left" data-gesture-key="slide" hidden>
+                  <span class="tap-name">Swipe</span>
+                  <div id="select-left-slide"></div>
+                </div>
               </div>
               <div class="bud-col" data-side="right">
+                <div class="tap-row" data-gesture-side="right" data-gesture-key="single" hidden>
+                  <span class="tap-name">Single tap</span>
+                  <div id="select-right-single"></div>
+                </div>
                 <div class="tap-row" data-gesture-side="right" data-gesture-key="double">
                   <span class="tap-name">Double-tap</span>
                   <div id="select-right-double"></div>
@@ -348,9 +373,17 @@
                   <span class="tap-name">Touch and hold</span>
                   <div id="select-right-hold"></div>
                 </div>
+                <div class="tap-row" data-gesture-side="right" data-gesture-key="long" hidden>
+                  <span class="tap-name">Hold longer</span>
+                  <div id="select-right-long"></div>
+                </div>
+                <div class="tap-row" data-gesture-side="right" data-gesture-key="slide" hidden>
+                  <span class="tap-name">Swipe</span>
+                  <div id="select-right-slide"></div>
+                </div>
               </div>
             </div>
-            <div class="footnote rise" style="--i: 2">These are read from your buds, and every change is confirmed with them.</div>
+            <div id="taps-note" class="footnote rise" style="--i: 2">These are read from your buds, and every change is confirmed with them.</div>
             <div class="rows rise" style="--i: 3">
               <div class="row">
                 <div class="row-text">
@@ -404,7 +437,7 @@
 
             <h2 class="group-title rise" style="--i: 0">Earbuds</h2>
             <div class="rows rise" style="--i: 0">
-              <button class="row" data-goto="color">
+              <button class="row has-colors" data-goto="color">
                 <span class="row-text">
                   <span class="row-title">Colour</span>
                   <span id="settings-color" class="row-hint"></span>
@@ -552,6 +585,13 @@
                   <button class="segmented-btn" data-theme-mode="light" role="tab" aria-selected="false">Light</button>
                 </div>
               </div>
+              <button class="row" data-goto="experimental">
+                <span class="row-text">
+                  <span class="row-title">Experimental features</span>
+                  <span class="row-hint">Settings from other earbuds. They may not work on yours</span>
+                </span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+              </button>
               <button class="row" data-goto="about">
                 <span class="row-title">About Earshot</span>
                 <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
@@ -598,31 +638,10 @@
           <div class="stack">
             <div id="color-panel" class="panel color-panel rise" style="--i: 0">
               <div class="color-stage" aria-hidden="true"><canvas id="color-buds" class="buds-3d"></canvas></div>
-              <div class="color-side">
+              <div>
                 <div id="color-name" class="color-name"></div>
                 <div id="color-hint" class="row-hint"></div>
-                <div id="color-options" class="color-options" role="radiogroup" aria-label="Colour of your earbuds">
-                  <label class="color-option">
-                    <input type="radio" name="bud-color" value="grey" />
-                    <span class="color-chip is-grey"></span>
-                    <span>Slate Grey</span>
-                  </label>
-                  <label class="color-option">
-                    <input type="radio" name="bud-color" value="gold" />
-                    <span class="color-chip is-gold"></span>
-                    <span>Ivory Gold</span>
-                  </label>
-                  <label class="color-option">
-                    <input type="radio" name="bud-color" value="purple" />
-                    <span class="color-chip is-purple"></span>
-                    <span>Lavender Purple</span>
-                  </label>
-                  <label class="color-option">
-                    <input type="radio" name="bud-color" value="green" />
-                    <span class="color-chip is-green"></span>
-                    <span>Moss Green</span>
-                  </label>
-                </div>
+                <div id="color-options" class="color-options" role="radiogroup" aria-label="Colour of your earbuds"></div>
               </div>
             </div>
           </div>
@@ -652,12 +671,55 @@
           </div>
         </section>
 
+        <section id="page-experimental" class="page" data-title="Experimental features">
+          <div class="stack">
+            <div class="panel rise" style="--i: 0">
+              <div class="hero-split">
+                <div>
+                  <div id="experimental-count" class="hero-word">Off</div>
+                  <div class="hero-sub">Turn on everything</div>
+                </div>
+                <button id="sw-experimental" class="pill-switch" role="switch" aria-checked="false" aria-label="Turn on every experimental feature"></button>
+              </div>
+              <p class="experimental-note">
+                These features come from other earbuds. They only work if yours have the hardware for them, and most haven't been tested on real ones. What you
+                turn on here is added to its usual page. If your buds refuse it, Earshot takes it away again.
+              </p>
+            </div>
+            <div class="rows rise" style="--i: 1">
+              <button class="row" data-goto="looks">
+                <span class="row-text">
+                  <span class="row-title">Change the earbuds</span>
+                  <span class="row-hint">Show any other model in the app, in the colour you like</span>
+                </span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+              </button>
+            </div>
+            <div id="experimental-list" class="rows rise" style="--i: 2"></div>
+          </div>
+        </section>
+
+        <section id="page-looks" class="page" data-title="Change the earbuds">
+          <div class="stack">
+            <div id="look-panel" class="panel color-panel rise" style="--i: 0">
+              <div class="color-stage" aria-hidden="true"><canvas id="look-buds" class="buds-3d"></canvas></div>
+              <div>
+                <div id="look-name" class="color-name"></div>
+                <div class="row-hint">Only the picture in the app changes. The settings stay those of your own earbuds</div>
+                <div id="look-colors" class="color-options" role="radiogroup" aria-label="Colour of the earbuds"></div>
+              </div>
+            </div>
+            <input id="look-search" class="input look-search rise" style="--i: 1" type="search" placeholder="Search" aria-label="Search earbuds" autocomplete="off" spellcheck="false" />
+            <div id="look-list" class="look-list rise" style="--i: 2"></div>
+            <p id="look-none" class="row-hint" hidden>No earbuds with that name</p>
+          </div>
+        </section>
+
         <section id="page-about" class="page" data-title="About">
           <div class="stack">
             <div class="hero hero-open rise" style="--i: 0">
               <img class="brand" src="icon.webp" alt="" />
               <div class="hero-word">Earshot</div>
-              <div class="hero-sub">For realme Buds Air 7 on Android</div>
             </div>
             <div class="rows rise" style="--i: 1">
               <div class="row">
@@ -667,8 +729,22 @@
                 </div>
                 <button id="btn-update-check" class="btn">Check now</button>
               </div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-title">Model</div>
+                  <div id="model-note" class="row-hint" hidden>Experimental. Earshot shows only the settings these buds have reported</div>
+                </div>
+                <span id="model-name" class="row-val"></span>
+              </div>
               <div class="row"><span class="row-title">Earbud firmware</span><span id="details-firmware" class="row-val num muted">Not available</span></div>
               <div class="row"><span class="row-title">Case firmware</span><span id="details-case-firmware" class="row-val num muted">Not available</span></div>
+              <div class="row">
+                <div class="row-text">
+                  <div class="row-title">Report</div>
+                  <div class="row-hint">What your earbuds answered, without addresses or names. Email it to the maker to help with your model</div>
+                </div>
+                <div class="row-buttons"><button id="btn-report" class="btn btn-quiet">Copy</button><button id="btn-send-report" class="btn">Send</button></div>
+              </div>
               <div class="row"><span class="row-title">Protocol</span><span class="row-val mono">OPOv1 RFCOMM</span></div>
               <button id="btn-welcome" class="row">
                 <span class="row-title">Show the introduction again</span>
@@ -681,8 +757,16 @@
                 </span>
                 <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
               </button>
+              <button id="btn-maker" class="row">
+                <span class="row-text"><span class="row-title">Made by</span><span class="row-hint">samiii.framer.website</span></span
+                ><svg class="maker" viewBox="0 0 100 43" role="img" aria-label="Sami">
+                  <path
+                    d="M89.5 1L90.2 29.8L99 29.7L100 1ZM29.2 0.8L26.5 42.1L35.1 42.5L35.7 31.2L38 31L38.6 31.6L38.6 42.2L47.1 42.2L47.5 0.9ZM38.7 8.6L38.6 23.3L36.5 23.3L37.3 8.8ZM52.1 0.4L51 42.2L60.7 42.3L60.9 27.7L62.8 35.1L71.1 35.1L71.4 34.8L74.3 25.9L73.5 42.2L86.1 42.4L85 1.3L73.5 0.4L68 16.4L64.5 0.4ZM2.1 0L2 19.3L13 25.1L13.3 26.3L13 32.2L0.5 30.8L0 43L23.5 42L22.7 20.4L10.6 14.8L10.7 12.2L11.1 8.8L23.2 8.5L23.5 2Z"
+                  />
+                  <path class="dot" d="M90.4 30.9L89.5 42.3L99.1 42.4L100 42.1L98.9 30.9Z" />
+                </svg>
+              </button>
             </div>
-            <p class="footnote rise" style="--i: 2">Unofficial, and not affiliated with realme.</p>
           </div>
         </section>
       </main>
@@ -761,18 +845,48 @@
 
     <div id="welcome-modal" class="modal-backdrop">
       <div class="modal-card welcome-card panel" role="dialog" aria-labelledby="welcome-title">
-        <canvas id="welcome-buds" class="buds-3d" aria-hidden="true"></canvas>
+        <div id="welcome-stage" class="welcome-stage" aria-hidden="true">
+          <canvas id="welcome-buds" class="buds-3d"></canvas>
+          <i class="orb orb-l"></i><i class="orb orb-r"></i>
+        </div>
         <h2 id="welcome-title" class="modal-title"></h2>
         <p id="welcome-text" class="modal-text"></p>
-        <div id="welcome-list" class="welcome-list"></div>
         <div id="welcome-yours" class="welcome-yours">
           <input id="welcome-name" class="input" type="text" maxlength="32" aria-label="Name of your buds" autocomplete="off" />
+          <div id="welcome-colors" class="color-options" role="radiogroup" aria-label="Colour of your earbuds"></div>
+        </div>
+        <div id="welcome-try">
+          <div class="segmented" id="try-segmented" role="tablist" aria-label="Noise control mode">
+            <div id="try-thumb" class="segmented-thumb"></div>
+            <button class="segmented-btn" data-try-group="cancelling" role="tab" aria-selected="false">Cancelling</button>
+            <button class="segmented-btn" data-try-group="transparency" role="tab" aria-selected="false">Transparency</button>
+            <button class="segmented-btn" data-try-group="off" role="tab" aria-selected="false">Off</button>
+          </div>
+          <p id="try-about" class="modal-text"></p>
+        </div>
+        <div id="welcome-taps"></div>
+        <div id="welcome-can">
+          <div id="welcome-features"></div>
+          <p class="welcome-note">Every model has its own set, so a friend's Earshot may show more or less.</p>
         </div>
         <button id="welcome-extra" class="btn welcome-extra"></button>
         <div class="modal-actions">
           <div id="welcome-dots" class="welcome-dots" aria-hidden="true"></div>
           <button id="welcome-skip" class="btn btn-quiet">Skip</button>
           <button id="welcome-next" class="btn btn-solid"></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="preset-modal" class="modal-backdrop">
+      <div class="modal-card panel" role="dialog" aria-labelledby="preset-title">
+        <h2 id="preset-title" class="modal-title"></h2>
+        <input id="preset-input" class="input" type="text" maxlength="20" placeholder="Name" aria-label="Preset name" />
+        <p id="preset-note" class="modal-text preset-note" role="status" hidden></p>
+        <div class="modal-actions">
+          <button id="preset-delete" class="btn btn-quiet preset-delete">Delete</button>
+          <button id="preset-cancel" class="btn btn-quiet">Cancel</button>
+          <button id="preset-save" class="btn btn-solid">Save</button>
         </div>
       </div>
     </div>
@@ -792,10 +906,12 @@
     <script src="js/motion.js"></script>
     <script src="js/buds3d.js"></script>
     <script src="js/color.js"></script>
+    <script src="js/model.js"></script>
     <script src="js/noise.js"></script>
     <script src="js/nav.js"></script>
     <script src="js/select.js"></script>
     <script src="js/eq.js"></script>
+    <script src="js/presets.js"></script>
     <script src="js/hearing.js"></script>
     <script src="js/listening.js"></script>
     <script src="js/share.js"></script>
@@ -805,6 +921,10 @@
     <script src="js/sync.js"></script>
     <script src="js/welcome.js"></script>
     <script src="js/lastseen.js"></script>
+    <script src="js/hints.js"></script>
     <script src="js/app.js"></script>
+    <script src="js/experimental.js"></script>
+    <script src="js/looks.js"></script>
+    <script src="js/explain.js"></script>
   </body>
 </html>

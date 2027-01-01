@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Earshot</string>
-    <string name="version">3.0.0</string>
+    <string name="version">4.0.0</string>
     <string name="website">https://github.com/samiifound/Earshot</string>
-    <string name="buds_name">realme Buds Air 7</string>
+    <string name="maker_email">samiulhoda05@gmail.com</string>
+    <string name="report_subject">Earshot report: %1$s</string>
+    <string name="report_no_buds">no earbuds found</string>
+    <string name="maker">https://samiii.framer.website</string>
+    <string name="buds_name">Your earbuds</string>
 
     <string name="channel_status">Earbuds connected</string>
     <string name="channel_alerts">Low battery, charging and lost connection</string>
+    <string name="channel_updates">New versions of Earshot</string>
 
     <string name="status_connected">Connected</string>
     <string name="status_disconnected">Not connected</string>
@@ -17,6 +22,8 @@
     <string name="low_title">%1$s: %2$d%% left</string>
     <string name="low_text">Put them in the case to charge.</string>
     <string name="low_text_time">About %1$d minutes of listening left.</string>
+    <string name="update_title">Earshot %1$s is ready</string>
+    <string name="update_text">Tap to update. Your settings and Stats stay as they are.</string>
     <string name="away_title">%1$s disconnected</string>
     <string name="away_text">At %1$s, while out of the case. Do you have them with you?</string>
 
@@ -34,6 +41,7 @@
     <string name="mode_moderate">Cancelling, Moderate</string>
     <string name="mode_max">Cancelling, Max</string>
     <string name="mode_smart">Cancelling, Smart</string>
+    <string name="mode_adaptive">Cancelling, Adaptive</string>
     <string name="mode_noise_off">Noise control off</string>
 
     <string name="mode_normal">Normal</string>
@@ -44,5 +52,11 @@
     <string name="widget_level">%1$d%%</string>
     <string name="widget_unknown">\u2013</string>
     <string name="widget_choose">Switch to %1$s</string>
+    <string name="crash_title">Earshot stopped while it was opening</string>
+    <string name="crash_text">Copy the report, so that this can be fixed. You can still open the app. It then runs without 3D and without the notification.</string>
+    <string name="crash_text_broken">Copy the report, so that this can be fixed.</string>
+    <string name="crash_copy">Copy the report</string>
+    <string name="crash_copied">Report copied</string>
+    <string name="crash_open">Open Earshot</string>
     <string name="map_label">Earbuds</string>
 </resources>

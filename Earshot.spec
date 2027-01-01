@@ -8,7 +8,12 @@ icons += [f"icon_{name}.png" for name in ("anc", "transparency", "normal", "disc
 
 a = Analysis(
     ["app.py"],
-    datas=[("ui/web", "ui/web"), *((icon, ".") for icon in icons)],
+    datas=[
+        ("ui/web", "ui/web"),
+        ("models/*.json", "models"),
+        ("models/*.bin", "models"),
+        *((icon, ".") for icon in icons),
+    ],
     hiddenimports=["clr"],
     excludes=["tkinter"],
 )

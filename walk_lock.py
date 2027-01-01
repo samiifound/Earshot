@@ -118,7 +118,9 @@ def should_ignore(battery: dict) -> str | None:
     out = [
         levels[s]
         for s in ("left", "right")
-        if levels[s] is not None and not battery.get(f"charging_{s}")
+        if levels[s] is not None
+        and not battery.get(f"charging_{s}")
+        and not battery.get(f"docked_{s}")
     ]
     if not out:
         return "buds are in the case"

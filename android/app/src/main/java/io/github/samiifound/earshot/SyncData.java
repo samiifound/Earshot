@@ -16,7 +16,7 @@ import org.json.JSONObject;
  * counted for Stats. sync_data.py does the same on the PC.
  */
 final class SyncData {
-    private static final List<String> VALUES = Arrays.asList("name", "color", "eq", "hearing");
+    private static final List<String> VALUES = Arrays.asList("name", "color", "eq", "presets", "hearing");
     private static final int MOST_LOGS = 8;
     private static final String DAY = "\\d{4}-\\d\\d-\\d\\d";
     private static final String MONTH = "\\d{4}-\\d\\d";

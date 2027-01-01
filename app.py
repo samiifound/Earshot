@@ -7,10 +7,12 @@ import time
 from ctypes import wintypes
 
 import sound_apps
+import uninstaller
 import windows
 from bluetooth_transport import BluetoothTransport
 from buds_protocol import ANCMode
 from gui import BudsControlGUI
+from installation import UNINSTALL
 from listening import SoundWatch
 from tray_app import BudsTray
 from walk_lock import WalkAwayLock, bluetooth_link_state
@@ -61,6 +63,9 @@ def watch_for_second_start(on_start):
 
 
 def main():
+    if UNINSTALL in sys.argv:
+        uninstaller.main()
+        return
     if not claim_single_instance():
         show_running_instance()
         return
@@ -78,7 +83,8 @@ def main():
         if transport.set_anc_mode(mode):
             return True
         gui.update_anc_mode(transport.current_mode)
-        tray.notify("Earbuds not connected", "Take them out of the case, close to this PC.")
+        if not transport.is_connected:
+            tray.notify("Earbuds not connected", "Take them out of the case, close to this PC.")
         return False
 
     def exit_app():
@@ -135,10 +141,12 @@ def main():
 
     transport.on_state_change = on_state_change
     transport.on_mode_change = on_mode_change
+    transport.is_watched = gui.is_on_screen
     transport.on_battery_change = gui.update_battery
     transport.on_controls_change = gui.update_controls
     transport.on_connections_change = gui.update_connections
     transport.on_details_change = gui.update_details
+    transport.on_model_change = gui.update_model
     transport.on_equalizer_change = gui.update_equalizer
 
     tray.run()

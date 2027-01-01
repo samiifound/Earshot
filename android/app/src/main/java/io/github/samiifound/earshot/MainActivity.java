@@ -19,24 +19,28 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
-import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -48,6 +52,7 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
     private static final int ASK_PERMISSIONS = 1;
     private static final int ASK_LOCATION = 2;
     private static final int ASK_CAMERA = 3;
+    private static final long STEADY_AFTER = 20000;
     private static final Map<String, String> TYPES = new HashMap<>();
 
     static {
@@ -60,10 +65,15 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
         TYPES.put("bin", "application/octet-stream");
     }
 
+    static final String PAGE = "page"; // which one to open
+
+    private String wanted;
     private EarshotApp app;
     private WebView page;
     private static int stops; // of the page, by Android. After two it goes on without 3D
     private boolean pageReady;
+    private boolean pageGone; // Android stopped it while nobody was looking
+    private boolean isVisible;
     private EarshotApp.Done cameraAnswer;
     private final Map<String, String> sent = new HashMap<>();
     private int top;
@@ -74,7 +84,14 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         app = EarshotApp.of(this);
+        if (app.hasCrashedAtStart()) {
+            startActivity(new Intent(this, CrashActivity.class));
+            finish();
+            return;
+        }
 
+        app.setStarting(true);
+        if (savedInstanceState == null) goTo(getIntent());
         page = new WebView(this);
         page.setBackgroundColor(getColor(isLight() ? R.color.background_light : R.color.background_dark));
         page.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -90,15 +107,36 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
         setContentView(page);
         drawBehindBars();
         applyTheme();
-        page.loadUrl("https://" + HOST + "/index.html" + (stops > 1 ? "?flat" : ""));
+        page.loadUrl("https://" + HOST + "/index.html" + (stops > 1 || app.isFlat() ? "?flat" : ""));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        goTo(intent);
+        showWanted();
+    }
+
+    /** A notification can ask for a page. Opening the app from the recent ones repeats the intent. */
+    private void goTo(Intent intent) {
+        boolean isOld = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        wanted = isOld ? null : intent.getStringExtra(PAGE);
+    }
+
+    private void showWanted() {
+        if (wanted == null || !pageReady) return;
+        run("BudsApp.navigateTo(" + JSONObject.quote(wanted) + ")");
+        wanted = null;
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        isVisible = true;
         page.resumeTimers();
         app.watch(this);
         app.setOpen(true);
+        if (pageGone) recreate();
     }
 
     @Override
@@ -116,6 +154,9 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
 
     @Override
     protected void onStop() {
+        isVisible = false;
+        page.removeCallbacks(steady);
+        app.setStarting(false);
         app.unwatch(this);
         app.setOpen(false);
         page.pauseTimers();
@@ -124,13 +165,26 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
 
     @Override
     protected void onDestroy() {
-        page.destroy();
+        pageReady = false; // answers may still be on their way
+        if (page != null) {
+            ((ViewGroup) page.getParent()).removeView(page);
+            page.destroy();
+        }
         super.onDestroy();
     }
+
+    /** The app has been running for a while, so it started well. */
+    private final Runnable steady = new Runnable() {
+        @Override
+        public void run() {
+            app.setStarting(false);
+        }
+    };
 
     @Override
     public void onConfigurationChanged(Configuration changed) {
         super.onConfigurationChanged(changed);
+        if (page == null) return; // CrashActivity is about to take over
         applyTheme();
     }
 
@@ -230,7 +284,7 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
         if (news.length() > 0) run("window.__budsUpdate(" + news + ")");
     }
 
-    /** Serves the page from the app's own files. Nothing is ever fetched from the internet. */
+    /** Serves the page from the app's own files, and the drawings that ModelFiles keeps. */
     private final class AppFiles extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -239,14 +293,29 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
             if (!HOST.equals(address.getHost()) || path == null) {
                 return new WebResourceResponse("text/plain", "utf-8", null);
             }
+            if (path.equals("/models/find")) {
+                String name = String.valueOf(address.getQueryParameter("name"));
+                String product = address.getQueryParameter("product");
+                return new WebResourceResponse(
+                        "application/json", "utf-8", app.modelFiles().describe(name, product));
+            }
+            if (path.equals("/models/list")) {
+                return new WebResourceResponse("application/json", "utf-8", app.modelFiles().list());
+            }
             String type = TYPES.get(path.substring(path.lastIndexOf('.') + 1));
             boolean isText = type != null && type.startsWith("text/");
             try {
                 return new WebResourceResponse(
-                        type, isText ? "utf-8" : null, getAssets().open("web" + path));
+                        type, isText ? "utf-8" : null, open(path));
             } catch (IOException e) {
                 return new WebResourceResponse("text/plain", "utf-8", null);
             }
+        }
+
+        private InputStream open(String path) throws IOException {
+            return path.startsWith("/models/")
+                    ? app.modelFiles().open(path.substring("/models/".length()))
+                    : getAssets().open("web" + path);
         }
 
         @Override
@@ -259,17 +328,21 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             pageReady = false;
             stops++;
-            recreate();
+            // Closing the app also ends the page. There is nothing to bring back then.
+            if (isVisible && !isFinishing()) recreate();
+            else pageGone = true;
             return true;
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
             pageReady = true;
+            page.postDelayed(steady, STEADY_AFTER);
             sent.clear();
             applyTheme();
             sendInsets();
             onChanged();
+            showWanted();
         }
     }
 
@@ -339,6 +412,19 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
             case "set_gesture":
                 app.setGesture(arguments.getString(0), arguments.getString(1), arguments.getInt(2), done);
                 return;
+            case "set_extra":
+                if (arguments.getString(0).equals("beepVolume")) {
+                    app.setBeepVolume(arguments.getInt(1), done);
+                    return;
+                }
+                app.setSwitch(arguments.getString(0), arguments.getBoolean(1), done);
+                return;
+            case "set_experimental":
+                Set<String> wanted = new TreeSet<>();
+                JSONArray names = arguments.getJSONArray(0);
+                for (int i = 0; i < names.length(); i++) wanted.add(names.getString(i));
+                app.setExperimental(wanted);
+                break;
             case "set_switch":
                 app.setSwitch(arguments.getString(0), arguments.getBoolean(1), done);
                 return;
@@ -369,6 +455,12 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
             case "check_for_update":
                 app.updates().check(done);
                 return;
+            case "copy_report":
+                app.copyReport();
+                break;
+            case "send_report":
+                done.done(writeEmail(app.reportEmail()));
+                return;
             case "copy_crash":
                 app.copyCrash();
                 break;
@@ -389,6 +481,12 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
                 return;
             case "start_hearing_test":
                 done.done(app.testHearing(true));
+                return;
+            case "is_test_volume":
+                done.done(app.isTestVolume());
+                return;
+            case "set_test_volume":
+                done.done(app.setTestVolume());
                 return;
             case "stop_hearing_test":
                 app.testHearing(false);
@@ -417,8 +515,14 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
             case "set_eq":
                 app.setEqualizer(arguments.getString(0), arguments.getJSONArray(1));
                 break;
+            case "set_own_presets":
+                app.setOwnPresets(arguments.getJSONArray(0));
+                break;
             case "set_device_name":
                 app.setDeviceName(arguments.getString(0));
+                break;
+            case "set_bud_look":
+                app.setBudLook(arguments.optJSONObject(0));
                 break;
             case "set_bud_color":
                 app.setBudColor(arguments.isNull(0) ? null : arguments.getString(0));
@@ -426,6 +530,9 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
             case "set_theme_override":
                 app.setThemeChoice(arguments.getString(0));
                 applyTheme();
+                break;
+            case "set_hint_seen":
+                app.setHintSeen(arguments.getString(0), arguments.getBoolean(1));
                 break;
             case "set_option":
                 app.setOption(arguments.getString(0), arguments.getBoolean(1));
@@ -438,6 +545,9 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
                 break;
             case "open_website":
                 open(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.website))));
+                break;
+            case "open_maker":
+                open(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.maker))));
                 break;
             default:
                 throw new IllegalArgumentException(method);
@@ -458,6 +568,8 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
                 permissions.add(Manifest.permission.POST_NOTIFICATIONS);
             }
             requestPermissions(permissions.toArray(new String[0]), ASK_PERMISSIONS);
+        } else if (missing.equals("stuck")) {
+            app.reconnect();
         } else if (missing.equals("location")) {
             askLocation();
         } else if (missing.equals("bluetooth")) {
@@ -540,6 +652,16 @@ public class MainActivity extends Activity implements EarshotApp.Watcher {
                         done.done(result < 1000); // from 1000 up they are errors
                     }
                 });
+    }
+
+    /** Not with open(), because the page has its own words for a phone without an email app. */
+    private boolean writeEmail(Intent email) {
+        try {
+            startActivity(email);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            return false;
+        }
     }
 
     private void open(Intent intent) {

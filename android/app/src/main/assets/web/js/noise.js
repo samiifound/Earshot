@@ -1,6 +1,6 @@
 // The picture of what noise control does: noise comes in from the right, and the bud stops it,
-// softens it or lets it through to the ear on the left. It plays for a few seconds after a change.
-// Smart keeps moving, because it keeps adjusting.
+// softens it or lets it through to the ear on the left. It moves for as long as the page is open.
+// Without a connection it settles after a few seconds.
 (() => {
   const app = window.BudsApp;
   const { springTo, jumpTo, prefersReducedMotion, onScreen, makeBuds } = app;
@@ -30,7 +30,7 @@
     let running = false;
     let last = 0;
     let current = "";
-    let smart = false;
+    let live = false; // connected
 
     function loudness(d) {
       const { cancelling, transparency, off, strength } = mix;
@@ -61,7 +61,7 @@
     function frame(now) {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const target = smart || now < playUntil ? 1 : 0;
+      const target = live || now < playUntil ? 1 : 0;
       speed += (target - speed) * Math.min(1, dt * (target ? 5 : 1.6));
       if (!onScreen("noise_control") || (!target && speed < 0.01)) {
         running = false;
@@ -96,6 +96,7 @@
       jumpTo(`noise-${key}`, value, (v) => (mix[key] = v)),
     );
     draw();
+    document.addEventListener("visibilitychange", play); // it stops while the window is hidden
 
     return {
       play,
@@ -103,7 +104,7 @@
         const next = `${group}${isSmart}${connected}`;
         if (next === current) return;
         current = next;
-        smart = isSmart && connected;
+        live = connected;
         ["cancelling", "transparency", "off"].forEach((g) => blend(g, g === group ? 1 : 0));
         bud.move("left", { alpha: connected ? 1 : 0.3 }, { k: 60, c: 15 });
         bud.setStatus(connected && group === "cancelling" ? "signal" : "none");
@@ -112,8 +113,7 @@
       setStrength(p) {
         if (Math.abs(p - mix.strength) < 0.0005) return;
         mix.strength = p;
-        if (!smart) play();
-        else if (!running) draw();
+        play();
       },
     };
   }

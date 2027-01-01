@@ -4,6 +4,7 @@ import ctypes
 import os
 import sys
 import uuid
+from contextlib import contextmanager
 from ctypes import wintypes
 
 RENDER, MULTIMEDIA, CLSCTX_ALL = 0, 1, 23
@@ -13,6 +14,7 @@ ENUMERATOR_CLASS = "BCDE0395-E52F-467C-8E3D-C4579291692E"
 ENUMERATOR = "A95664D2-9614-4F35-A746-DE8DB63617E6"
 METER = "C02216F6-8C67-4B5B-9D00-D008E73E0064"
 SESSIONS = "77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"
+VOLUME = "5CDF2C82-841E-4546-9722-0CF74078229A"
 SESSION = "BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"
 NOT_APPS = {"explorer.exe", "applicationframehost.exe", "textinputhost.exe", "systemsettings.exe"}
 DEVICE_NAME = ("A45C254E-DF1C-4EFD-8020-67D146A850E0", 14)
@@ -109,8 +111,8 @@ def _peak(thing: _Com) -> float:
         return meter.get(3, ctypes.c_float).value
 
 
-def playing() -> tuple[str, set[str]]:
-    """The name of the default output, and the paths of the programs playing sound on it."""
+@contextmanager
+def _default_output():
     _ole32.CoInitializeEx(None, 0)
     pointer = ctypes.c_void_p()
     made = _ole32.CoCreateInstance(
@@ -118,10 +120,39 @@ def playing() -> tuple[str, set[str]]:
     )
     if made < 0:
         raise OSError(f"No audio service: {made & 0xFFFFFFFF:08X}")
-    programs = set()
     with (
         _Com(pointer) as enumerator,
         enumerator.object(4, ctypes.c_int(RENDER), ctypes.c_int(MULTIMEDIA)) as device,
+    ):
+        yield device
+
+
+@contextmanager
+def _output_volume():
+    with (
+        _default_output() as device,
+        device.object(3, _guid(VOLUME), wintypes.DWORD(CLSCTX_ALL), ctypes.c_void_p()) as control,
+    ):
+        yield control
+
+
+def volume() -> tuple[float, bool]:
+    """The volume of the default output, from 0 to 1, and whether it is muted."""
+    with _output_volume() as control:
+        return control.get(9, ctypes.c_float).value, bool(control.get(15, wintypes.BOOL).value)
+
+
+def set_volume(level: float):
+    with _output_volume() as control:
+        control.call(7, ctypes.c_float(level), ctypes.c_void_p())
+        control.call(14, wintypes.BOOL(False), ctypes.c_void_p())
+
+
+def playing() -> tuple[str, set[str]]:
+    """The name of the default output, and the paths of the programs playing sound on it."""
+    programs = set()
+    with (
+        _default_output() as device,
         device.object(3, _guid(SESSIONS), wintypes.DWORD(CLSCTX_ALL), ctypes.c_void_p()) as manager,
         manager.object(5) as sessions,
     ):

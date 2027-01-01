@@ -30,7 +30,10 @@
       const lane = $(`lane-${slot}`);
       lane.classList.toggle("is-empty", !known);
       lane.classList.toggle("is-charging", charging);
-      lane.classList.toggle("is-low", known && level <= LOW && !charging);
+      lane.classList.toggle(
+        "is-low",
+        known && level <= LOW && !charging && !battery[`docked_${slot}`],
+      );
       const last = level > 0 ? Math.round((level / 100) * (TICKS - 1)) : -1;
       ticks.forEach((tick, i) => {
         tick.classList.toggle("on", i <= last);
@@ -40,6 +43,12 @@
       $(`chg-${slot}`).hidden = !charging;
     });
 
+    $("lane-case").hidden = !!state.model.product?.startsWith("05"); // a neckband
+
+    const levels =
+      !state.model.has || state.model.has.includes("ancMode") ? state.model.levels : [];
+    $("controls-stack").hidden = !levels.length;
+    $("t-anc-wrap").hidden = levels.length < 2;
     const cancelling = ancMode.startsWith("ANC_");
     if (cancelling) state.lastAncLevel = ancMode;
     const selected = cancelling ? 0 : ancMode === "TRANSPARENCY" ? 1 : 2;
@@ -51,6 +60,7 @@
     $("t-anc-wrap").classList.toggle("is-idle", !cancelling);
     levelButtons.forEach((button) => {
       const active = button.dataset.lvl === ancMode;
+      button.hidden = !levels.includes(button.dataset.lvl);
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     });

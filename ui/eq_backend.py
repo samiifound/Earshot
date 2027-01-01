@@ -17,10 +17,32 @@ MAX_GAIN = 6.0
 FILE = "eq_settings.json"
 HEARING_HZ = (250, 500, 1000, 2000, 4000, 8000)
 
+APO_PROGRAM = r"C:\Program Files\EqualizerAPO\EqualizerAPO.dll"
 APO_DIR = r"C:\Program Files\EqualizerAPO\config"
 APO_CONFIG = os.path.join(APO_DIR, "config.txt")
 APO_FILE = "realme_buds_eq.txt"
 APO_INCLUDE = f"Include: {APO_FILE}"
+
+
+def has_equalizer_apo() -> bool:
+    """Looks for the program, because uninstalling it leaves its config folder behind."""
+    return os.path.exists(APO_PROGRAM)
+
+
+def leave_equalizer_apo():
+    """Takes Earshot's sound out of Equalizer APO, which stays on the PC without it."""
+    try:
+        with open(APO_CONFIG, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            config = f.read()
+        kept = "".join(
+            line for line in config.splitlines(keepends=True) if line.strip() != APO_INCLUDE
+        )
+        if kept != config:
+            with open(APO_CONFIG, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(kept)
+        os.remove(os.path.join(APO_DIR, APO_FILE))
+    except OSError as exc:  # usually because Equalizer APO was never used
+        print(f"[Equalizer] {exc}")
 
 
 def clean_gains(gains) -> list[float] | None:
@@ -68,7 +90,7 @@ class EqualizerBackend:
 
     def apply(self, gains: list[float], hearing: dict | None = None) -> str:
         """Hands the sound to Equalizer APO. Returns the result as shown in the app."""
-        if not os.path.exists(APO_CONFIG):
+        if not has_equalizer_apo():
             return "Equalizer APO not detected"
         lines = ["# Written by Earshot", _curve(BANDS_HZ, gains)]
         if hearing:

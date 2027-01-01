@@ -4,41 +4,34 @@ import json
 import os
 import shutil
 import subprocess
-import time
 import winreg
 from collections.abc import Callable
 
 import webview
 
 import windows
-from settings import LOCAL_APP_DATA
-from ui.eq_backend import APO_CONFIG
+from installation import (
+    EXE,
+    ICON,
+    INSTALL_DIR,
+    NAME,
+    OLD_UNINSTALLER,
+    PROGRAMS,
+    UNINSTALL,
+    UNINSTALL_KEY,
+    quoted,
+    remove,
+    remove_if_empty,
+    retry,
+    run_hidden,
+    shortcut,
+)
+from ui.eq_backend import has_equalizer_apo
 from version import VERSION
 
-NAME = "Earshot"
 OLD_NAME = "Realme Buds Air 7"  # before version 2.4
 FILES = windows.APP_DIR  # where the packaged installer unpacks what it carries
 EQUALIZER_SETUP = "EqualizerAPO-x64-1.4.2.exe"
-
-PROGRAMS = os.path.join(LOCAL_APP_DATA, "Programs")
-INSTALL_DIR = os.path.join(PROGRAMS, NAME)
-EXE = os.path.join(INSTALL_DIR, f"{NAME}.exe")
-ICON = os.path.join(INSTALL_DIR, "app_icon.ico")
-UNINSTALLER = os.path.join(INSTALL_DIR, "Uninstall.bat")
-UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RealmeBudsAir7"
-
-PATIENCE = 15  # seconds for Windows to let go of the files of an app that was just closed
-
-
-def shell_folder(name: str) -> str:
-    """Where Windows keeps the Desktop or the Start menu, also when OneDrive has moved it."""
-    key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
-        return winreg.QueryValueEx(k, name)[0]
-
-
-def shortcut(folder: str, name: str = NAME) -> str:
-    return os.path.join(shell_folder(folder), f"{name}.lnk")
 
 
 def installed_version() -> str | None:
@@ -64,34 +57,8 @@ def current_choices() -> dict:
     }
 
 
-def run_hidden(*command: str) -> subprocess.CompletedProcess:
-    return subprocess.run(command, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-
-
 def run_powershell(script: str) -> bool:
     return run_hidden("powershell", "-NoProfile", "-Command", script).returncode == 0
-
-
-def quoted(text: str) -> str:
-    """As a PowerShell string that is taken literally."""
-    return "'" + text.replace("'", "''") + "'"
-
-
-def retry(action: Callable[[], None]):
-    deadline = time.monotonic() + PATIENCE
-    while True:
-        try:
-            action()
-            return
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.25)
-
-
-def remove(path: str):
-    if os.path.exists(path):
-        retry(lambda: os.remove(path))
 
 
 def remove_old_name():
@@ -101,29 +68,7 @@ def remove_old_name():
         remove(os.path.join(old_dir, file))
     for folder in ("Desktop", "Programs"):
         remove(shortcut(folder, OLD_NAME))
-    if os.path.isdir(old_dir) and not os.listdir(old_dir):
-        os.rmdir(old_dir)
-
-
-def write_uninstaller():
-    # Files are deleted one by one, by name. A recursive delete with a quoting mistake
-    # could reach far more than this folder.
-    lines = [
-        "@echo off",
-        "chcp 65001 >nul",
-        f'taskkill /F /IM "{NAME}.exe" >nul 2>&1',
-        f'del /Q "{shortcut("Desktop")}" >nul 2>&1',
-        f'del /Q "{shortcut("Programs")}" >nul 2>&1',
-        f'reg delete "HKCU\\{windows.RUN_KEY}" /v "{windows.RUN_NAME}" /f >nul 2>&1',
-        f'reg delete "HKCU\\{UNINSTALL_KEY}" /f >nul 2>&1',
-        'cd /d "%TEMP%"',
-        "ping -n 3 127.0.0.1 >nul",
-        f'del /F /Q "{EXE}" >nul 2>&1',
-        f'del /F /Q "{ICON}" >nul 2>&1',
-        f'(goto) 2>nul & del /F /Q "{UNINSTALLER}" & rmdir "{INSTALL_DIR}"',
-    ]
-    with open(UNINSTALLER, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    remove_if_empty(old_dir)
 
 
 def register():
@@ -134,7 +79,7 @@ def register():
         "Publisher": NAME,
         "DisplayIcon": ICON,
         "InstallLocation": INSTALL_DIR,
-        "UninstallString": f'cmd.exe /c "{UNINSTALLER}"',
+        "UninstallString": f'"{EXE}" {UNINSTALL}',
         "NoModify": 1,
         "NoRepair": 1,
     }
@@ -175,7 +120,7 @@ def install(choices: dict, report: Callable[[float, str], None]) -> str:
     os.makedirs(INSTALL_DIR, exist_ok=True)
     retry(lambda: shutil.copyfile(os.path.join(FILES, f"{NAME}.exe"), EXE))
     shutil.copyfile(os.path.join(FILES, "app_icon.ico"), ICON)
-    write_uninstaller()
+    remove(OLD_UNINSTALLER)
 
     report(0.55, "Adding it to your apps")
     remove_old_name()
@@ -187,7 +132,7 @@ def install(choices: dict, report: Callable[[float, str], None]) -> str:
     windows.set_start_with_windows(choices["startup"], f'"{EXE}"')
     windows.refresh_icons()
 
-    if choices["equalizer"] and not os.path.exists(APO_CONFIG):
+    if choices["equalizer"] and not has_equalizer_apo():
         report(0.85, "Finish the Equalizer APO setup in its own window")
         if not install_equalizer():
             return "Equalizer APO wasn't installed. Run this setup again to add it."
@@ -207,7 +152,7 @@ class SetupBridge:
             "version": VERSION,
             "installed": installed_version(),
             "folder": INSTALL_DIR,
-            "hasEqualizer": os.path.exists(APO_CONFIG),
+            "hasEqualizer": has_equalizer_apo(),
             "choices": current_choices(),
         }
 

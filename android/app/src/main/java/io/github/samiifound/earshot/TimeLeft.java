@@ -35,7 +35,7 @@ final class TimeLeft {
     /** Minutes left for the left and right earbud, or null where that can't be known. */
     Integer[] update(boolean connected, Battery battery, String mode, long now) {
         Integer lowest = battery.lowest();
-        if (!connected || lowest == null || battery.chargingLeft || battery.chargingRight) {
+        if (!connected || lowest == null || battery.isResting()) {
             reset();
             return new Integer[] {null, null};
         }

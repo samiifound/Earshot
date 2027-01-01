@@ -1,4 +1,4 @@
-/* The installer, built from the parts of the main window */
+/* The installer and the uninstaller, built from the parts of the main window */
 
 .setup {
   height: 100%;
@@ -79,6 +79,12 @@
 .choose .row:nth-child(n + 3) {
   border-top: 1px solid var(--hair);
 }
+.choose.single {
+  grid-template-columns: 1fr;
+}
+.choose.single .row + .row {
+  border-top: 1px solid var(--hair);
+}
 
 .progress,
 .done {
@@ -95,9 +101,31 @@
   align-items: center;
   gap: 8px;
 }
-.setup-foot .mono {
+/* The folder gives its place to the maker at the end. */
+.foot-note {
   flex: 1;
   min-width: 0;
+  display: grid;
+  align-items: center;
+  color: var(--text-2);
+}
+.foot-note > span {
+  grid-area: 1 / 1;
+  transition: opacity var(--t-page) var(--soft);
+}
+.made-by {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  opacity: 0;
+}
+[data-step="done"] .made-by {
+  opacity: 1;
+}
+[data-step="done"] #folder {
+  opacity: 0;
+}
+.setup-foot .mono {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -7,7 +7,7 @@
   const LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   const VERSION = 1;
   const NAME_LIMIT = 32;
-  const colors = [null, ...Object.keys(COLORS)];
+  const colors = [null, ...Object.keys(COLORS.air7)]; // there is no room for more in a code
   const presets = Object.keys(EQ_PRESETS);
 
   // Bits go in and come out in the same order, first the highest.
@@ -96,7 +96,7 @@
 
   $("btn-share-copy").addEventListener("click", async () => {
     const text = $("share-code").textContent;
-    let copied = false;
+    let copied;
     try {
       await navigator.clipboard.writeText(text);
       copied = true;

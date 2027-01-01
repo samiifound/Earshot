@@ -10,9 +10,13 @@ import android.os.ParcelUuid;
 import android.util.Log;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -27,12 +31,18 @@ final class Link {
     private static final String TAG = "Earshot";
     private static final UUID CONTROL_SERVICE =
             UUID.fromString("0000079A-D102-11E1-9B23-00025B00A5A5");
+    private static final UUID SERIAL_SERVICE = // what many realme buds use
+            UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private static final int STUCK_TRIES = 2; // failed ones in a row, while the phone is connected
     private static final int[] RETRY_SECONDS = {3, 6, 12, 24, 45, 60};
 
     interface Listener {
         void onLink(boolean connected);
 
         void onMessage(Protocol.Message message);
+
+        /** {@link #isStuck} changed. */
+        void onStuck();
 
         /** Whether it is worth trying to connect right now. */
         boolean mayConnect();
@@ -48,6 +58,9 @@ final class Link {
         void done(boolean ok) {}
     }
 
+    private static final int MOST_ANSWERS = 6; // of one kind, in a report
+    private static final int MOST_CHANGES = 20;
+
     final Protocol protocol = new Protocol();
     private final BluetoothAdapter adapter;
     private final Listener listener;
@@ -58,7 +71,15 @@ final class Link {
     private volatile BluetoothSocket socket;
     private volatile boolean connected;
     private volatile String address;
+    private volatile String product; // their number, as they report it
+    private volatile int cycleMask; // as the buds have it, with modes the app has no name for
+    private volatile String model; // the name the buds give themselves
+    private final Map<Integer, List<String>> heard = new TreeMap<>(); // answers, for a report
+    private final List<String> changes = new CopyOnWriteArrayList<>(); // tried, for a report
+    private final List<String> tries = new CopyOnWriteArrayList<>(); // on the way, for a report
     private int attempts;
+    private int failed;
+    private volatile boolean stuck;
     private Future<?> next;
 
     Link(BluetoothAdapter adapter, Listener listener) {
@@ -125,7 +146,9 @@ final class Link {
 
     private void attempt() {
         if (connected || !listener.mayConnect()) return;
-        if (connect()) return;
+        boolean done = connect();
+        noteResult(done);
+        if (done) return;
         synchronized (this) {
             if (attempts >= RETRY_SECONDS.length && !listener.isWaiting()) return;
             int wait = RETRY_SECONDS[Math.min(attempts, RETRY_SECONDS.length - 1)];
@@ -134,7 +157,26 @@ final class Link {
         }
     }
 
-    /** The paired earbuds, or null. Another realme model is used only if there are no Buds Air 7. */
+    private void noteResult(boolean done) {
+        BluetoothDevice device = done ? null : findBuds();
+        failed = device != null && isInUse(device) ? failed + 1 : 0;
+        boolean isStuck = failed >= STUCK_TRIES;
+        if (isStuck == stuck) return;
+        stuck = isStuck;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onStuck();
+            }
+        });
+    }
+
+    /** The buds are connected to this phone, but they don't let Earshot in. */
+    boolean isStuck() {
+        return stuck;
+    }
+
+    /** The paired earbuds, or null: the ones in use if there are more, and else a Buds Air 7. */
     BluetoothDevice findBuds() {
         BluetoothDevice best = null;
         int bestScore = 0;
@@ -153,10 +195,9 @@ final class Link {
     }
 
     static int score(BluetoothDevice device) {
-        String name = device.getName() == null ? "" : device.getName().toLowerCase(Locale.ROOT);
-        int score = 0;
-        if (name.contains("buds air7") || name.contains("buds air 7")) score = 5;
-        else if (name.contains("realme") && name.contains("buds")) score = 1;
+        String name = device.getName();
+        int score = Models.isAir7(name) ? 5 : Models.isSupported(name) ? 1 : 0;
+        if (score > 0 && isInUse(device)) score += 10;
         ParcelUuid[] services = device.getUuids();
         if (services != null) {
             for (ParcelUuid service : services) {
@@ -166,18 +207,50 @@ final class Link {
         return score;
     }
 
+    /** Whether the phone itself is connected to it. Android has no public way to ask. */
+    static boolean isInUse(BluetoothDevice device) {
+        try {
+            return Boolean.TRUE.equals(BluetoothDevice.class.getMethod("isConnected").invoke(device));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
+
     private boolean connect() {
         BluetoothDevice device = findBuds();
         if (device == null) return false;
-        BluetoothSocket opened = open(device, true);
-        if (opened == null) opened = open(device, false);
-        if (opened == null) return false;
+        product = null;
+        model = Models.isSupported(device.getName()) ? device.getName() : null;
+        tries.clear();
+        if (tryChannel(device, CONTROL_SERVICE, "control")) return true;
+        return Models.usesSerial(model) && tryChannel(device, SERIAL_SERVICE, "serial");
+    }
 
+    private boolean tryChannel(BluetoothDevice device, UUID service, String name) {
+        BluetoothSocket opened = open(device, service, true);
+        if (opened == null) opened = open(device, service, false);
+        if (opened == null) {
+            tries.add(name + ": no connection");
+            return false;
+        }
+        synchronized (heard) {
+            heard.clear();
+        }
         socket = opened;
         address = device.getAddress();
-        connected = true;
         startReading(opened);
-        if (!greet()) return false;
+        // Something else may be listening on a general channel, so there the buds have to answer.
+        if (service.equals(SERIAL_SERVICE) && ask(protocol.hello(), Protocol.ABILITIES) == null) {
+            tries.add(name + ": no answer");
+            leave(opened);
+            return false;
+        }
+        connected = true;
+        if (!greet()) {
+            tries.add(name + ": lost");
+            return false;
+        }
+        tries.add(name + ": connected");
         main.post(new Runnable() {
             @Override
             public void run() {
@@ -187,15 +260,23 @@ final class Link {
         return true;
     }
 
-    private BluetoothSocket open(BluetoothDevice device, boolean secure) {
+    /** Closes a channel that turned out to be the wrong one. The app never heard of it. */
+    private void leave(BluetoothSocket opened) {
+        synchronized (this) {
+            if (socket == opened) socket = null;
+        }
+        close(opened);
+    }
+
+    private BluetoothSocket open(BluetoothDevice device, UUID service, boolean secure) {
         BluetoothSocket candidate = null;
         try {
             candidate = secure
-                    ? device.createRfcommSocketToServiceRecord(CONTROL_SERVICE)
-                    : device.createInsecureRfcommSocketToServiceRecord(CONTROL_SERVICE);
+                    ? device.createRfcommSocketToServiceRecord(service)
+                    : device.createInsecureRfcommSocketToServiceRecord(service);
             candidate.connect();
             return candidate;
-        } catch (IOException | SecurityException e) {
+        } catch (IOException | RuntimeException e) {
             Log.i(TAG, "Couldn't connect: " + e.getMessage());
             close(candidate);
             return null;
@@ -210,18 +291,25 @@ final class Link {
             send(message);
         }
         pause(300);
+        // The number decides how the next answers are read.
+        if (!isKnown()) ask(protocol.askProduct(), Protocol.PRODUCT);
         byte[][] questions = {
             protocol.askNoise(),
+            protocol.askWorn(),
             protocol.askBattery(),
-            protocol.askGestures(),
+            protocol.askGestures(!isKnown()),
             protocol.askNoiseCycle(),
             protocol.askFeatures(),
             protocol.askVolumeEnhancer(),
             protocol.askDevices(),
             protocol.askFirmware(),
             protocol.askColor(),
+            protocol.askProduct(),
         };
-        for (byte[] question : questions) send(question);
+        for (byte[] question : questions) {
+            send(question);
+            if (!isKnown()) pause(50); // some buds take only one question at a time
+        }
         return connected;
     }
 
@@ -231,6 +319,65 @@ final class Link {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** The name the earbuds give themselves, or null if it doesn't say which model they are. */
+    String model() {
+        return model;
+    }
+
+    String product() {
+        return product;
+    }
+
+    int cycleMask() {
+        return cycleMask;
+    }
+
+    /** A Buds Air 7, or buds whose own name isn't known. */
+    boolean isKnown() {
+        return model == null || Models.isAir7(model);
+    }
+
+    /** What the buds are called, or null if they aren't paired. */
+    String budsName() {
+        BluetoothDevice device = findBuds();
+        return device == null ? null : device.getName();
+    }
+
+    /**
+     * What a tester sends: how the connection went and what the buds answered. It leaves out
+     * addresses and the names of other devices.
+     */
+    String report() {
+        BluetoothDevice device = findBuds();
+        StringBuilder text = new StringBuilder("Buds: ");
+        text.append(device == null ? "not found" : device.getName());
+        text.append(", ").append(product == null ? "no number" : product);
+        text.append("\nPhone says: ");
+        text.append(device != null && isInUse(device) ? "connected" : "not connected");
+        for (String line : tries) text.append("\nTried ").append(line);
+        for (String line : changes) text.append("\nSet ").append(line);
+        synchronized (heard) {
+            for (Map.Entry<Integer, List<String>> entry : heard.entrySet()) {
+                for (String answer : entry.getValue()) {
+                    text.append(String.format("\n%04X: ", entry.getKey())).append(answer);
+                }
+            }
+        }
+        return text.toString();
+    }
+
+    /** Remembers for a report which setting someone tried, and what the buds said. */
+    void noteChange(String name, Object value, Protocol.Message answer) {
+        changes.add(name + " " + value + ": " + (answer == null ? "no answer" : hex(answer.payload)));
+        if (changes.size() > MOST_CHANGES) changes.remove(0);
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder text = new StringBuilder();
+        for (byte value : bytes) text.append(String.format("%02x", value));
+        return text.toString();
     }
 
     /** Closes the connection. Safe to call from any thread. */
@@ -255,7 +402,7 @@ final class Link {
         if (socket == null) return;
         try {
             socket.close();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             Log.i(TAG, "Couldn't close: " + e.getMessage());
         }
     }
@@ -274,7 +421,7 @@ final class Link {
                     while (source == socket && (count = in.read(buffer)) >= 0) {
                         read(reader, buffer, count);
                     }
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException e) { // some phones close it while it is read
                     Log.i(TAG, "The connection ended: " + e.getMessage());
                 }
                 if (source == socket) drop();
@@ -291,9 +438,25 @@ final class Link {
     }
 
     private void handle(final Protocol.Message message) {
+        if (message.command >= 0x8000 && message.command != Protocol.DEVICES) {
+            synchronized (heard) {
+                List<String> answers = heard.get(message.command);
+                if (answers == null) heard.put(message.command, answers = new ArrayList<>());
+                String answer = hex(message.payload);
+                answers.remove(answer);
+                answers.add(answer);
+                if (answers.size() > MOST_ANSWERS) answers.remove(0);
+            }
+        }
+        if (message.product() != null) product = message.product();
+        if (!isKnown()) readNoise(message);
         if (message.command == awaited) answers.offer(message);
+        // Other models can have more bands, so their equalizer stays on the phone.
+        if (!isKnown()) message.values.remove("canEq");
         boolean canEq = Boolean.TRUE.equals(message.values.get("canEq"));
-        if (canEq || message.command == Protocol.EQ_CHANGED) send(protocol.askPresets());
+        if (isKnown() && (canEq || message.command == Protocol.EQ_CHANGED)) {
+            send(protocol.askPresets());
+        }
         if (message.values.isEmpty()) return;
         main.post(new Runnable() {
             @Override
@@ -303,13 +466,29 @@ final class Link {
         });
     }
 
+    /** Puts the noise mode of OPPO and OnePlus buds into the app's own terms. */
+    private void readNoise(Protocol.Message message) {
+        Models.NoiseTable table = Models.noiseTable(product);
+        if (table == null && !Models.noiseLevels(model, null).isEmpty()) return; // a realme model
+        message.values.remove("ancMode");
+        message.values.remove("ancCycleMask");
+        if (table == null) return;
+        String mode = table.modeOf(message.noiseMask(1));
+        if (mode != null) message.values.put("ancMode", mode);
+        int cycle = message.noiseMask(2);
+        if (cycle != 0 && table.hasCycle()) {
+            cycleMask = cycle;
+            message.values.put("ancCycleMask", table.cycleForPages(cycle));
+        }
+    }
+
     boolean send(byte[] message) {
         BluetoothSocket current = socket;
         if (current == null) return false;
         try {
             current.getOutputStream().write(message);
             return true;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             Log.i(TAG, "Couldn't send: " + e.getMessage());
             drop();
             return false;

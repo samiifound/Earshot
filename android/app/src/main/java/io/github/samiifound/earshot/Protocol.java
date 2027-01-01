@@ -1,11 +1,13 @@
 package io.github.samiifound.earshot;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The Bluetooth messages of realme, OPPO and OnePlus earbuds (OPOv1, as used by HeyMelody).
@@ -17,6 +19,7 @@ final class Protocol {
     static final int SYNC = 0xAA;
 
     static final int HELLO = 0x0100;
+    static final int ASK_PRODUCT = 0x0103;
     static final int ASK_FIRMWARE = 0x0105;
     static final int ASK_BATTERY = 0x0106;
     static final int ASK_GESTURES = 0x0108;
@@ -28,6 +31,7 @@ final class Protocol {
     static final int ASK_VOLUME_ENHANCER = 0x0110;
     static final int ASK_DEVICES = 0x0112;
     static final int ASK_EQ_PRESETS = 0x0122;
+    static final int ASK_BEEP = 0x0130;
     static final int RING = 0x0400;
     static final int SET_GESTURE = 0x0401;
     static final int SET_FEATURE = 0x0403;
@@ -35,12 +39,14 @@ final class Protocol {
     static final int SELECT_EQ = 0x0406;
     static final int SET_VOLUME_ENHANCER = 0x0407;
     static final int DEVICE_ACTION = 0x040B;
+    static final int SET_BEEP = 0x0427;
     static final int SET_EQ_PRESET = 0x0418;
     static final int AUTH = 0x8500;
 
     static final int NEWS = 0x0204; // sent by the buds on their own when something changes
     static final int EQ_CHANGED = 0x0504;
     static final int ABILITIES = 0x8100;
+    static final int PRODUCT = 0x8103;
     static final int FIRMWARE = 0x8105;
     static final int BATTERY = 0x8106;
     static final int GESTURES = 0x8108;
@@ -52,27 +58,36 @@ final class Protocol {
     static final int VOLUME_ENHANCER = 0x8110;
     static final int DEVICES = 0x8112;
     static final int EQ_PRESETS = 0x8122;
+    static final int BEEP = 0x8130;
     static final int RING_SET = 0x8400;
     static final int GESTURE_SET = 0x8401;
+    static final int FEATURE_SET = 0x8403;
     static final int NOISE_SET = 0x8404;
     static final int EQ_SELECTED = 0x8406;
+    static final int VOLUME_ENHANCER_SET = 0x8407;
     static final int EQ_PRESET_SET = 0x8418;
+    static final int BEEP_SET = 0x8427;
 
     // The buds answer the greeting with a row of bits, one for each group of commands they know.
     private static final int[] CAN_RING = {5};
+    private static final int[] CAN_SET_NOISE = {8};
+    private static final int[] CAN_BEEP = {57};
     private static final int[] CAN_EQ = {10, 34};
     static final int[] EQ_HZ = {62, 250, 1000, 4000, 8000, 16000};
     static final int EQ_LIMIT = 6;
 
     static final int CYCLE_ALL = 0x0B; // off 1, transparency 2, noise cancelling 8
     static final List<String> SIDES = Arrays.asList("left", "right");
-    static final List<String> TOUCHES = Arrays.asList("double", "triple", "hold");
+    static final List<String> TOUCHES = 
+            Arrays.asList("single", "double", "triple", "hold", "slide", "long");
 
     /** Noise modes by their code, named as the pages know them. */
     static final Map<Integer, String> MODES = new LinkedHashMap<>();
 
     /** Switches by their code, named as the pages know them. */
     static final Map<Integer, String> SWITCHES = new LinkedHashMap<>();
+    // On other models only. They are asked for apart: some buds hang up on a long question.
+    static final Map<Integer, String> EXTRAS = new LinkedHashMap<>();
 
     static {
         MODES.put(0x01, "OFF");
@@ -90,11 +105,21 @@ final class Protocol {
         SWITCHES.put(0x18, "hiRes");
         SWITCHES.put(0x1A, "windNoise");
         SWITCHES.put(0x1B, "spatialAudio");
+
+        EXTRAS.put(0x16, "lostAlert");
+        EXTRAS.put(0x1C, "smartVolume");
+        EXTRAS.put(0x1D, "bassBoost");
+        EXTRAS.put(0x26, "findPhone");
+        EXTRAS.put(0x32, "conversation");
+        EXTRAS.put(0x37, "swiftPair");
+        EXTRAS.put(0x3A, "sleepPause");
+        EXTRAS.put(0x3B, "headGestures");
     }
 
     private static final byte[] AUTH_TOKEN = bytes(0x00, 0xB5, 0x50, 0xA0, 0x69); // same for all
     private static final int TOUCH_AREA = 0x01;
     // Every touch action the app has a name for; see GESTURE_LABELS in state.js.
+    private static final byte[] SWIPE_ACTIONS = {0x0A, 0x07}; // tracks and volume
     private static final byte[] TOUCH_ACTIONS =
             bytes(0x1F, 0x1B, 0x1A, 0x11, 0x0D, 0x0C, 0x0B, 0x08, 0x06, 0x05, 0x04, 0x03, 0x01, 0x00);
 
@@ -107,6 +132,26 @@ final class Protocol {
         Message(int command, byte[] payload) {
             this.command = command;
             this.payload = payload;
+        }
+
+        /** The product id of the earbuds, or null if this isn't that answer. */
+        String product() {
+            if (command != PRODUCT || payload.length < 4 || payload[0] != 0) return null;
+            return String.format("%02X%02X%02X", payload[3], payload[2], payload[1]);
+        }
+
+        /** The mask in an answer about noise control: 1 for the mode, 2 for the cycle. Or 0. */
+        int noiseMask(int what) {
+            int start = command == NOISE || command == NEWS && payload.length > 0 && payload[0] == 3
+                    ? 1 : payload.length;
+            if (start + 2 >= payload.length || payload[start] != what || payload[start + 1] != 1) {
+                return 0;
+            }
+            int mask = 0;
+            for (int i = 0; i < 4 && start + 2 + i < payload.length; i++) {
+                mask |= (payload[start + 2 + i] & 0xFF) << 8 * i;
+            }
+            return mask;
         }
 
         boolean isRefusal() {
@@ -171,6 +216,10 @@ final class Protocol {
         return build(ASK_BATTERY);
     }
 
+    byte[] askProduct() {
+        return build(ASK_PRODUCT);
+    }
+
     byte[] askFirmware() {
         return build(ASK_FIRMWARE);
     }
@@ -180,18 +229,20 @@ final class Protocol {
     }
 
     byte[] askNoise() {
-        return build(ASK_NOISE, bytes(0x01));
+        return build(ASK_NOISE, bytes(0x01, 0x01));
     }
 
     byte[] askNoiseCycle() {
         return build(ASK_NOISE, bytes(0x02, 0x01));
     }
 
-    byte[] askGestures() {
-        byte[] payload = new byte[TOUCH_ACTIONS.length + 1];
-        payload[0] = (byte) TOUCH_ACTIONS.length;
-        System.arraycopy(TOUCH_ACTIONS, 0, payload, 1, TOUCH_ACTIONS.length);
-        return build(ASK_GESTURES, payload);
+    /** Swipes: only other models have them. */
+    byte[] askGestures(boolean withSwipes) {
+        ByteArrayOutputStream actions = new ByteArrayOutputStream();
+        actions.write(TOUCH_ACTIONS.length + (withSwipes ? SWIPE_ACTIONS.length : 0));
+        actions.write(TOUCH_ACTIONS, 0, TOUCH_ACTIONS.length);
+        if (withSwipes) actions.write(SWIPE_ACTIONS, 0, SWIPE_ACTIONS.length);
+        return build(ASK_GESTURES, actions.toByteArray());
     }
 
     byte[] askFeatures() {
@@ -200,6 +251,27 @@ final class Protocol {
         int at = 1;
         for (int code : SWITCHES.keySet()) payload[at++] = (byte) code;
         return build(ASK_FEATURES, payload);
+    }
+
+    /** Null if there is nothing to ask. */
+    byte[] askExtras(Set<String> names) {
+        ByteArrayOutputStream codes = new ByteArrayOutputStream();
+        for (Map.Entry<Integer, String> extra : EXTRAS.entrySet()) {
+            if (names.contains(extra.getValue())) codes.write(extra.getKey());
+        }
+        if (codes.size() == 0) return null;
+        byte[] payload = new byte[codes.size() + 1];
+        payload[0] = (byte) codes.size();
+        System.arraycopy(codes.toByteArray(), 0, payload, 1, codes.size());
+        return build(ASK_FEATURES, payload);
+    }
+
+    byte[] askBeep() {
+        return build(ASK_BEEP);
+    }
+
+    byte[] setBeep(int level) {
+        return build(SET_BEEP, bytes(level));
     }
 
     byte[] askVolumeEnhancer() {
@@ -214,20 +286,38 @@ final class Protocol {
         return build(SET_NOISE, bytes(0x01, 0x01, keyOf(MODES, mode)));
     }
 
+    /** For OPPO and OnePlus buds, which number their modes as bits in a mask. */
+    byte[] setNoiseMask(int mask) {
+        return mask(0x01, mask);
+    }
+
+    byte[] setNoiseCycleMask(int mask) {
+        return mask(0x02, mask);
+    }
+
+    /** As few bytes as the mask needs. */
+    private byte[] mask(int what, int mask) {
+        byte[] all = bytes(what, 0x01, mask, mask >> 8, mask >> 16, mask >> 24);
+        int used = 3;
+        for (int i = 3; i < all.length; i++) if (all[i] != 0) used = i + 1;
+        return build(SET_NOISE, Arrays.copyOf(all, used));
+    }
+
     byte[] setNoiseCycle(int mask) {
         return build(SET_NOISE, bytes(0x02, 0x01, mask & CYCLE_ALL));
     }
 
     byte[] setGesture(String side, String touch, int action) {
         int sideCode = SIDES.indexOf(side) + 1;
-        int touchCode = TOUCHES.indexOf(touch) + 2;
-        if (sideCode == 0 || touchCode == 1) throw new IllegalArgumentException(side + ":" + touch);
+        int touchCode = TOUCHES.indexOf(touch) + 1;
+        if (sideCode == 0 || touchCode == 0) throw new IllegalArgumentException(side + ":" + touch);
         return build(SET_GESTURE, bytes(0x01, sideCode, TOUCH_AREA, touchCode, action));
     }
 
     byte[] setSwitch(String name, boolean on) {
         if (name.equals("volumeEnhancer")) return build(SET_VOLUME_ENHANCER, bytes(on ? 1 : 0));
-        return build(SET_FEATURE, bytes(keyOf(SWITCHES, name), on ? 1 : 0));
+        Map<Integer, String> names = EXTRAS.containsValue(name) ? EXTRAS : SWITCHES;
+        return build(SET_FEATURE, bytes(keyOf(names, name), on ? 1 : 0));
     }
 
     /** action: 0 disconnects, 1 connects, 2 forgets. */
@@ -344,16 +434,14 @@ final class Protocol {
         } else if (command == EQ_CHANGED) {
             values.put("eqChanged", true);
         } else if (command == WORN && payload.length > 0 && payload[0] == 0) {
-            boolean worn = false;
-            for (int i = 2; i + 1 < payload.length; i += 2) {
-                worn |= (payload[i] == 1 || payload[i] == 2) && payload[i + 1] == 3;
-            }
-            values.put("worn", worn);
+            decodePlaces(payload, values);
         } else if (payload.length < 2 || payload[0] != 0) {
             return message; // the answers below start with a status
         } else if (command == ABILITIES) {
             values.put("canRing", hasBits(payload, CAN_RING));
+            values.put("canSetNoise", hasBits(payload, CAN_SET_NOISE));
             values.put("canEq", hasBits(payload, CAN_EQ));
+            values.put("canBeep", hasBits(payload, CAN_BEEP));
         } else if (command == EQ) {
             values.put("eqId", at(payload, 1));
         } else if (command == EQ_PRESETS) {
@@ -368,9 +456,12 @@ final class Protocol {
             decodeGestures(from(payload, 2), at(payload, 1), values);
         } else if (command == FEATURES) {
             for (int i = 0; i < at(payload, 1) && 3 + i * 2 < payload.length; i++) {
-                String name = SWITCHES.get(at(payload, 2 + i * 2));
+                int code = at(payload, 2 + i * 2);
+                String name = SWITCHES.containsKey(code) ? SWITCHES.get(code) : EXTRAS.get(code);
                 if (name != null) values.put(name, payload[3 + i * 2] != 0);
             }
+        } else if (command == BEEP) {
+            values.put("beepVolume", at(payload, 1));
         } else if (command == VOLUME_ENHANCER) {
             values.put("volumeEnhancer", payload[1] != 0);
         } else if (command == DEVICES) {
@@ -413,6 +504,8 @@ final class Protocol {
         int kind = payload.length > 0 ? at(payload, 0) : 0;
         if (kind == 0x01 && payload.length >= 3) {
             decodeBattery(from(payload, 1), values);
+        } else if (kind == 0x02) {
+            decodePlaces(payload, values);
         } else if (kind == 0x03 && payload.length >= 4) {
             decodeNoise(at(payload, 1), at(payload, 3), values);
         } else if (kind == 0x06 && payload.length >= 2) {
@@ -427,6 +520,19 @@ final class Protocol {
         } else if (kind == 0x02) {
             values.put("ancCycleMask", value & CYCLE_ALL);
         }
+    }
+
+    /** Part and place for each, from the third byte. Bit 0: out of the case, bit 1: in an ear. */
+    private static void decodePlaces(byte[] payload, Map<String, Object> values) {
+        boolean worn = false;
+        Boolean[] docked = new Boolean[2]; // left and right, null for one that wasn't mentioned
+        for (int i = 2; i + 1 < payload.length; i += 2) {
+            if (payload[i] != 1 && payload[i] != 2) continue;
+            worn |= (payload[i + 1] & 2) != 0;
+            docked[payload[i] - 1] = (payload[i + 1] & 1) == 0;
+        }
+        values.put("worn", worn);
+        values.put("docked", docked);
     }
 
     /** [status], count, then part and level for each. The top bit of a level means charging. */
@@ -473,8 +579,8 @@ final class Protocol {
         for (int i = 0; i < count && i * 4 + 3 < data.length; i++) {
             int side = at(data, i * 4) - 1;
             int area = at(data, i * 4 + 1);
-            int touch = at(data, i * 4 + 2) - 2;
-            boolean known = side >= 0 && side < 2 && touch >= 0 && touch < 3 && area == TOUCH_AREA;
+            int touch = at(data, i * 4 + 2) - 1;
+            boolean known = side >= 0 && side < 2 && touch >= 0 && touch < TOUCHES.size() && area == TOUCH_AREA;
             if (known) gestures.put(SIDES.get(side) + ":" + TOUCHES.get(touch), at(data, i * 4 + 3));
         }
         if (!gestures.isEmpty()) values.put("gestures", gestures);

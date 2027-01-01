@@ -113,17 +113,28 @@ def use_full_resolution():
         print(f"[Windows] {exc}")
 
 
-def has_webview2() -> bool:
+def ask(question: str) -> bool:
+    """A plain yes or no, for when there are no pages to ask it on."""
+    MB_YESNO, MB_ICONWARNING, IDYES = 0x04, 0x30, 6
+    return (
+        ctypes.windll.user32.MessageBoxW(0, question, "Earshot", MB_YESNO | MB_ICONWARNING) == IDYES
+    )
+
+
+def can_show_pages() -> bool:
     """The pages need Microsoft's WebView2. Windows 11 has it; some Windows 10 PCs don't."""
     from webview.platforms import winforms
 
-    if winforms.is_chromium:
+    return winforms.is_chromium
+
+
+def has_webview2() -> bool:
+    """Offers the download if WebView2 is missing."""
+    if can_show_pages():
         return True
-    text = (
+    if ask(
         "Earshot needs Microsoft Edge WebView2, which isn't on this PC.\n\nOpen the download page?"
-    )
-    MB_YESNO, MB_ICONWARNING, IDYES = 0x04, 0x30, 6
-    if ctypes.windll.user32.MessageBoxW(0, text, "Earshot", MB_YESNO | MB_ICONWARNING) == IDYES:
+    ):
         os.startfile("https://developer.microsoft.com/microsoft-edge/webview2/#download")
     return False
 

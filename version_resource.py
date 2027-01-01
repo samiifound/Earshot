@@ -8,10 +8,11 @@ from version import VERSION
 def version_resource(name: str) -> vi.VSVersionInfo:
     numbers = (*map(int, VERSION.split(".")), 0)
     texts = {
-        "CompanyName": "Earshot",
+        "CompanyName": "Sami",
         "FileDescription": name,
         "FileVersion": VERSION,
         "InternalName": name,
+        "LegalCopyright": "\u00a9 2026 Sami",
         "OriginalFilename": f"{name}.exe",
         "ProductName": "Earshot",
         "ProductVersion": VERSION,
