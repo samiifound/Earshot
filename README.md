@@ -121,6 +121,13 @@ python -m PyInstaller --noconfirm Earshot.spec
 python -m PyInstaller --noconfirm "Earshot Setup.spec"
 ```
 
+**Mac:** a menu bar app with the battery, noise control and the main switches. You need macOS 14, Python 3 and the Xcode command line tools.
+
+```bash
+mac/build.sh
+open dist/Earshot.app
+```
+
 **Android:** open the `android` folder in Android Studio and press Run. Android only installs an update that is signed with the same key as the app already on the phone, so your own build can't replace the one from a release. Uninstall that one first.
 
 ### Publish a new version
