@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct EarshotApp: App {
     @State private var buds: Buds
+    @AppStorage("menuBar") private var percentage = true
 
     init() {
         let buds = Buds(models: try! .load(Bundle.main.url(forResource: "models", withExtension: "json")!))
@@ -15,7 +16,7 @@ struct EarshotApp: App {
             Panel(buds: buds)
         } label: {
             Image(systemName: "earbuds")
-            if buds.connected, let level = buds.lowest { Text("\(level)%") }
+            if percentage, buds.connected, let level = buds.lowest { Text("\(level)%") }
         }
         .menuBarExtraStyle(.window)
     }

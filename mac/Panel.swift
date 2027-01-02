@@ -14,6 +14,9 @@ struct Panel: View {
     @Bindable var buds: Buds
     @State private var open = false
     @AppStorage("animate") private var animate = false
+    @AppStorage("single") private var single = false
+    @AppStorage("stage") private var stage = true
+    @AppStorage("menuBar") private var menuBar = true
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -21,16 +24,18 @@ struct Panel: View {
             header.zIndex(1)
             if buds.connected {
                 // Only while the panel is open, so it opens with the animation and costs nothing later.
-                if let look = buds.look {
+                if stage, let look = buds.look {
                     Group { if open { Stage(buds: buds, look: look) } else { Color.clear } }
                         .frame(height: 180)
                         // Edge to edge and up behind the name, so rising buds have room.
                         .padding(EdgeInsets(top: -40, leading: -16, bottom: -6, trailing: -16))
                 }
-                VStack(spacing: 10) {
-                    Lane(name: "Left", buds: buds, part: .left)
-                    Lane(name: "Right", buds: buds, part: .right)
-                    if buds.battery[.box] != nil { Lane(name: "Case", buds: buds, part: .box) }
+                if !single {
+                    VStack(spacing: 10) {
+                        Lane(name: "Left", buds: buds, part: .left)
+                        Lane(name: "Right", buds: buds, part: .right)
+                        if buds.battery[.box] != nil { Lane(name: "Case", buds: buds, part: .box) }
+                    }
                 }
                 if !buds.levels.isEmpty { NoiseControl(buds: buds) }
                 if !buds.features.isEmpty { switches }
@@ -58,14 +63,19 @@ struct Panel: View {
                 }
             }
             Spacer()
+            if single, buds.connected, let level = buds.lowest { percentage(level) }
             Menu {
-                if let colors = buds.look?.colors, colors.count > 1 {
+                Toggle("Show percentage", isOn: $menuBar)
+                Toggle("Single percentage", isOn: $single)
+                Toggle("3D earbuds", isOn: $stage)
+                if stage, let colors = buds.look?.colors, colors.count > 1 {
                     Picker("Colour", selection: $buds.color) {
                         ForEach(colors, id: \.id) { Text($0.name) }
                     }
                     .pickerStyle(.menu)
                 }
-                if still { Toggle("Play 3D animation", isOn: $animate) }
+                if stage, still { Toggle("Play 3D animation", isOn: $animate) }
+                Divider()
                 LoginToggle()
                 Divider()
                 Button("Quit Earshot") {
@@ -79,6 +89,23 @@ struct Panel: View {
             .foregroundStyle(.secondary)
             .accessibilityLabel("More")
         }
+    }
+
+    /// The lower earbud, in place of a scale for each. The rest shows on hover.
+    private func percentage(_ level: Int) -> some View {
+        let charging = buds.isCharging(.left) || buds.isCharging(.right)
+        let all = [("Left", Buds.Part.left), ("Right", .right), ("Case", .box)]
+            .compactMap { name, part in buds.battery[part].map { "\(name) \($0.level)%" } }
+            .joined(separator: ", ")
+        return HStack(spacing: 3) {
+            if charging { Image(systemName: "bolt.fill").font(.system(size: 9)).foregroundStyle(.green) }
+            Text("\(level)%").font(.headline).monospacedDigit()
+                .foregroundStyle(level <= 20 && !charging ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+        }
+        .help(all)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery")
+        .accessibilityValue(all + (charging ? ", charging" : ""))
     }
 
     private var switches: some View {
