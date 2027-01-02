@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; }
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab;
+        mask: linear-gradient(#000 calc(100% - 22px), transparent); }
+      canvas:active { cursor: grabbing; }
+      .is-missing { visibility: hidden; }
+    </style>
+  </head>
+  <body>
+    <canvas id="buds"></canvas>
+    <script>
+      const fresh = ""; // load.js has it on the other pages
+    </script>
+    <script src="js/state.js"></script>
+    <script>
+      // For someone who reduces motion on this Mac, but picked the animation in the menu.
+      if (location.hash === "#animate") window.BudsApp.prefersReducedMotion = () => false;
+    </script>
+    <script src="js/motion.js"></script>
+    <script src="js/buds3d.js"></script>
+    <script>
+      // The scene of the Home page (see app.js), at the size of this panel.
+      const app = window.BudsApp;
+      const known = new Set();
+      let scene = null;
+      // Stage.swift calls this.
+      window.update = ({ look, color, present, docked, tone, caseLow }) => {
+        if (look.finishes && !known.has(look.id)) app.addModel(look);
+        known.add(look.id);
+        app.paintBuds(color);
+        if (!scene) {
+          scene = app.makeBuds(document.getElementById("buds"), {
+            scale: 4,
+            rest: { x: 13.2, z: -1, yaw: -20, pitch: 2, lean: 0, size: 1 },
+            left: { z: -5 },
+            caseScale: 1.6,
+          });
+          scene.follow(document.body);
+        }
+        scene.show(true, present, docked);
+        scene.setCaseLight(caseLow);
+        scene.setStatus(tone);
+      };
+      addEventListener("contextmenu", (e) => e.preventDefault());
+    </script>
+  </body>
+</html>
