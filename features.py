@@ -82,6 +82,16 @@ ROWS = (
         "inEar gameMode dualEnabled hiRes spatialAudio smartVolume swiftPair lostAlert",
         "06E010 06E410",
     ),
+    # CMF and Nothing
+    ("ancMode gameMode", "B175 B181"),
+    ("ancMode gameMode inEar", "B163 B155"),
+    ("ancMode gameMode bassBoost", "B185 B198 B186"),
+    ("ancMode gameMode inEar bassBoost", "B168 B171 B183 B162 B170"),
+    ("ancMode gameMode spatialAudio bassBoost", "B179 B193 B164"),
+    ("ancMode inEar gameMode spatialAudio bassBoost", "B187 B172 B184"),
+    ("ancMode inEar gameMode spatialAudio", "B173 B190"),
+    ("inEar gameMode", "B157"),
+    ("gameMode", "B174"),
 )
 # The codec that high-definition audio stands for
 CODECS = {

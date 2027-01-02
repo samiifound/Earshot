@@ -130,3 +130,29 @@ The lists come from what HeyMelody and realme Link show for each model, and from
 | OPPO Enco X3s | Listed | Listed | Listed | Listed | Listed (LHDC) | Listed |  | volume that adapts |
 | OPPO Enco X4 | Listed | Listed | Listed | Listed | Listed (LHDC) |  | Listed | volume that adapts, Swift Pair, pause while talking, pause when asleep, head gestures |
 | OPPO Enco X | Yes | Yes |  |  | Yes (LHDC) |  |  |  |
+
+## CMF and Nothing
+
+The lists come from [BudsLink](https://github.com/maniacx/BudsLink). The CMF Headphone Pro were tested with [Earshot for Mac](https://github.com/ifeelsam/earshot-mac).
+
+| Model | Noise control | In-ear detection | Two devices | Game mode | Hi-def audio | Spatial audio | Bass boost | Also |
+|---|---|---|---|---|---|---|---|---|
+| CMF Buds | Listed | Listed | | Listed | | | Listed | |
+| CMF Buds 2 | Listed | | | Listed | | Listed | Listed | |
+| CMF Buds 2 Plus | Listed | Listed | | Listed | | Listed | Listed | |
+| CMF Buds 2a | Listed | | | Listed | | | Listed | |
+| CMF Buds Neo | Listed | | | Listed | | Listed | Listed | |
+| CMF Buds Pro | Listed | Listed | | Listed | | |  | |
+| CMF Buds Pro 2 | Listed | Listed | | Listed | | Listed | Listed | |
+| CMF Headphone Pro | Yes | | | Yes | | |  | |
+| CMF Neckband Pro | Listed | | | Listed | | Listed | Listed | |
+| Nothing Ear | Listed | Listed | | Listed | | | Listed | |
+| Nothing ear (1) | Listed | | | Listed | | |  | |
+| Nothing Ear (2) | Listed | Listed | | Listed | | |  | |
+| Nothing Ear (3) | Listed | Listed | | Listed | | Listed | | |
+| Nothing Ear (3a) | Listed | Listed | | Listed | | Listed | | |
+| Nothing Ear (a) | Listed | Listed | | Listed | | | Listed | |
+| Nothing Ear (open) | |  | | Listed | | |  | |
+| Nothing Ear (stick) | | Listed | | Listed | | |  | |
+| Nothing Headphone (1) | Listed | Listed | | Listed | | | Listed | |
+| Nothing Headphone (a) | Listed | | | Listed | | | Listed | |

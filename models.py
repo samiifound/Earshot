@@ -18,6 +18,12 @@ KINDS = re.compile(r"buds|\benco\b|\bbullets\b|\bwireless\b", re.IGNORECASE)
 AIR_7 = re.compile(r"\bbuds\s*air\s*7\b(?!\s*pro)", re.IGNORECASE)
 # Their noise modes have other numbers; see NOISE_TABLES
 OTHER_NOISE = re.compile(r"\b(oppo|oneplus|nord|enco|bullets)\b", re.IGNORECASE)
+# CMF and Nothing speak another language. Their phones and watches have the same brand names.
+NOTHING = re.compile(
+    r"\b(cmf|nothing)\b.*\b(buds|ear|headphone|neckband)\b"
+    r"|^ear \((2|stick)\)$|^(buds|neckband) pro$",
+    re.IGNORECASE,
+)
 ONE_LEVEL = re.compile(r"\b(buds\s*t(200x?|300|500)|wireless\s*3)\b(?!\s*pro)", re.IGNORECASE)
 NO_SMART = re.compile(r"\bbuds\s*(t310|n1)\b", re.IGNORECASE)
 
@@ -55,10 +61,36 @@ EXTRA_KEYS = (
 
 LEVELS = ("ANC_MILD", "ANC_MODERATE", "ANC_MAX", "ANC_SMART")
 ALL_LEVELS = (*LEVELS, "ANC_ADAPTIVE")
+# CMF and Nothing models that don't have all four of Mild, Moderate, Max and Adaptive
+NOTHING_LEVELS = {
+    "B185": ("ANC_ADAPTIVE",),  # CMF Buds 2a
+    "B193": ("ANC_ADAPTIVE",),  # CMF Buds Neo
+    "B168": ("ANC_ADAPTIVE",),  # CMF Buds
+    "B163": LEVELS[:3],  # CMF Buds Pro
+    "B181": ("ANC_MILD", "ANC_MAX"),  # Nothing ear (1)
+}
 
 
 def is_supported(name: str) -> bool:
-    return bool(BRANDS.search(name) and KINDS.search(name)) or bool(AIR_7.search(name))
+    return bool(
+        (BRANDS.search(name) and KINDS.search(name)) or AIR_7.search(name) or is_nothing(name)
+    )
+
+
+def is_nothing(name: str | None) -> bool:
+    return bool(NOTHING.search(name or ""))
+
+
+def nothing_switches(product: str | None) -> list[str]:
+    """The switches of a CMF or Nothing model, as the protocol calls them."""
+    names = {
+        "gameMode": "game_mode",
+        "inEar": "in_ear",
+        "bassBoost": "bass_boost",
+        "spatialAudio": "spatial_audio",
+    }
+    listed = FEATURES.get(product or "", frozenset())
+    return [name for key, name in names.items() if key in listed]
 
 
 def is_air_7(name: str | None) -> bool:
@@ -177,6 +209,10 @@ def noise_levels(name: str | None, product: str | None = None) -> tuple[str, ...
     """Empty where the numbers of the modes aren't known: a wrong one could switch to any mode."""
     if table := noise_table(product):
         return tuple(mode for mode in ALL_LEVELS if mode in table.write)
+    if is_nothing(name):
+        if "ancMode" not in FEATURES.get(product or "", frozenset()):
+            return ()
+        return NOTHING_LEVELS.get(product, (*LEVELS[:3], "ANC_ADAPTIVE"))
     if OTHER_NOISE.search(name or ""):
         return ()
     if ONE_LEVEL.search(name or ""):
@@ -191,7 +227,9 @@ def nearest(name: str | None, mode: ANCMode, product: str | None = None) -> ANCM
     levels = noise_levels(name, product)
     if not levels:
         return None
-    return mode if not mode.is_anc or mode.name in levels else ANCMode.ANC_MAX
+    if not mode.is_anc or mode.name in levels:
+        return mode
+    return ANCMode.ANC_MAX if "ANC_MAX" in levels else ANCMode[levels[0]]
 
 
 def _refuses(name: str | None) -> set[str]:
@@ -253,7 +291,8 @@ def for_pages(
     levels = noise_levels(name, product)
     trying, refused = set(trying), set(refused)
     listed = FEATURES.get(product or "", frozenset()) - refused - _refuses(name)
-    is_open = known or not (reported or listed)  # nothing to go by yet, or nothing to leave out
+    # nothing to go by yet, or nothing to leave out
+    is_open = known or not (reported or listed or is_nothing(name))
     own = (reported & {*USUAL, *NOT_OFFERED}) - _refuses(name) | listed & set(USUAL)
     if not reported and touches(name, product):
         own.add("gestures")
@@ -265,6 +304,8 @@ def for_pages(
     offer = [key for key in (*USUAL, *EXTRA_KEYS) if key not in own | own_extras]
     if not levels:
         offer = [key for key in offer if key != "ancMode"]
+    if is_nothing(name):  # they can't be asked for anything else
+        offer = []
     trying &= set(offer)
     return {
         "name": name,

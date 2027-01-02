@@ -4,7 +4,7 @@
 
 # Earshot
 
-Control your realme Buds Air 7 from Windows and Android, without the realme Link app. Other realme, OPPO and OnePlus earbuds have early support.
+Control your realme Buds Air 7 from Windows and Android, without the realme Link app. Other realme, OPPO, OnePlus, CMF and Nothing earbuds have early support.
 
 [**Download**](https://github.com/samiifound/Earshot/releases/latest) · [What's new](CHANGELOG.md) · [Report a problem](https://github.com/samiifound/Earshot/issues)
 
@@ -97,8 +97,11 @@ Earshot is made for the realme Buds Air 7. Many other earbuds from realme, OPPO 
 | realme Buds Air 7 | ✓ | ✓ | On the buds |
 | Other realme and DIZO | What they report | What they report | On the phone or PC |
 | OPPO and OnePlus | What they report | Over 40 models | On the phone or PC |
+| CMF and Nothing | Battery and some switches | 17 models | On the phone or PC |
 
 OPPO and OnePlus number their noise modes in a different way for each model. Earshot goes by the product number that the earbuds report, and leaves noise control out for a number it doesn't know. The list is in `models.py`. These earbuds only change their mode while at least one is in your ear.
+
+CMF and Nothing earbuds and headphones speak another language, which `nothing_protocol.py` translates for the rest of the app. Touch controls, the equalizer on the buds and Find my buds aren't translated yet.
 
 [FEATURES.md](FEATURES.md) lists the settings of each model, and which ones an owner has confirmed.
 
@@ -138,6 +141,7 @@ python -m PyInstaller --noconfirm "Earshot Setup.spec"
 | --- | --- |
 | `app.py` | Starts everything and connects the parts |
 | `bluetooth_transport.py`, `buds_protocol.py` | The connection to the earbuds and its messages |
+| `nothing_protocol.py` | The same messages for CMF and Nothing earbuds |
 | `paired_buds.py`, `models.py` | Which earbuds are paired, and what each model can do |
 | `gui.py`, `bridge.py` | The windows, and the methods their pages can call |
 | `tray_app.py`, `connect_card.py`, `walk_lock.py` | Tray icon, connection card, walk-away lock |
@@ -192,7 +196,9 @@ Made by [Sami](https://samiii.framer.website).
 | --- | --- |
 | [Geist](https://vercel.com/font) by Vercel and basement.studio | [OFL 1.1](licenses/Geist.txt) |
 | [jsQR](https://github.com/cozmo/jsQR), which reads the QR codes | [Apache 2.0](licenses/jsQR.txt) |
+| [Nothing BUDS 2 PRO](https://sketchfab.com/3d-models/nothing-buds-2-pro-31aad73d773e4648a917811770d6ae5f) by zhe_kan, which the 3D CMF Buds Pro 2 are made from | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), with its source code there | [GPL 2.0](licenses/Equalizer%20APO.txt) |
+| [iwtga/cmf-buds-pro-2](https://github.com/iwtga/cmf-buds-pro-2) and [BudsLink](https://github.com/maniacx/BudsLink), where the messages of CMF and Nothing earbuds were worked out | No code used |
 | [pywebview](https://github.com/r0x0r/pywebview), [pyserial](https://github.com/pyserial/pyserial) | BSD |
 | [Pillow](https://github.com/python-pillow/Pillow) | MIT-CMU |
 | [pystray](https://github.com/moses-palmer/pystray) | LGPL 3.0 |

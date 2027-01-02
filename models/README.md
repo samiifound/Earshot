@@ -108,9 +108,11 @@ Both apps are built with these files. For a model they don't know, they also loo
 | realme Buds Wireless 6 | Blue, Black |
 | realme Buds Wireless 6 ANC | Yellow, Black |
 | realme Buds Wireless 6 Neo | Blue, Black |
+| CMF Buds Pro 2 | Dark Grey, Light Grey, Orange, Blue |
+| CMF Headphone Pro | Dark Grey, Light Grey, Light Green |
 
 `models.json` says how to recognize each model by its Bluetooth name, or by its product number if someone has renamed it, how to show it, and what its files are. Models with the same body share their files. Each `.bin` holds one or more meshes in millimetres: how many points and corners it has, then the points (position, shade, material, normal), then the triangles. It is packed with gzip, as steps from one value to the next. `ui/web/js/buds3d.js` unpacks and draws them.
 
 `plain` is for earbuds without a drawing of their own.
 
-The shapes were made by eye from product photos and published sizes. They are not made or approved by the makers of the earbuds.
+The CMF Buds Pro 2 are made from [Nothing BUDS 2 PRO](https://sketchfab.com/3d-models/nothing-buds-2-pro-31aad73d773e4648a917811770d6ae5f) by zhe_kan, [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/), converted and with their own colours and markings. The other shapes were made by eye from product photos and published sizes. They are not made or approved by the makers of the earbuds.

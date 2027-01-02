@@ -26,6 +26,9 @@ final class Models {
     private static final Pattern AIR_7 = pattern("\\bbuds\\s*air\\s*7\\b(?!\\s*pro)");
     // Their noise modes have other numbers; see NoiseTable
     private static final Pattern OTHER_NOISE = pattern("\\b(oppo|oneplus|nord|enco|bullets)\\b");
+    // CMF and Nothing speak another language. Their phones and watches have the same brand names.
+    private static final Pattern NOTHING = pattern("\\b(cmf|nothing)\\b.*\\b(buds|ear|headphone|neckband)\\b"
+            + "|^ear \\((2|stick)\\)$|^(buds|neckband) pro$");
     private static final Pattern ONE_LEVEL =
             pattern("\\b(buds\\s*t(200x?|300|500)|wireless\\s*3)\\b(?!\\s*pro)");
     // These list some settings, but refuse to change them.
@@ -174,7 +177,28 @@ final class Models {
     }
 
     static boolean isSupported(String name) {
-        return isAir7(name) || has(BRANDS, name) && has(KINDS, name);
+        return isAir7(name) || has(BRANDS, name) && has(KINDS, name) || isNothing(name);
+    }
+
+    static boolean isNothing(String name) {
+        return has(NOTHING, name);
+    }
+
+    /** CMF and Nothing. Empty for a number that isn't known. */
+    private static List<String> nothingLevels(String product) {
+        if (!Features.of(product).contains("ancMode")) return Collections.emptyList();
+        switch (product) {
+            case "B185": // CMF Buds 2a
+            case "B193": // CMF Buds Neo
+            case "B168": // CMF Buds
+                return Collections.singletonList("ANC_ADAPTIVE");
+            case "B163": // CMF Buds Pro
+                return LEVELS.subList(0, 3);
+            case "B181": // Nothing ear (1)
+                return Arrays.asList("ANC_MILD", "ANC_MAX");
+            default:
+                return Arrays.asList("ANC_MILD", "ANC_MODERATE", "ANC_MAX", "ANC_ADAPTIVE");
+        }
     }
 
     /** Many realme buds use the general serial channel. OPPO and OnePlus have their own. */
@@ -244,7 +268,8 @@ final class Models {
         for (String setting : isKnown ? Collections.<String>emptySet() : Features.of(product)) {
             if (!refused.contains(setting) && !refuses(name, setting)) shown.listed.add(setting);
         }
-        shown.isOpen = isKnown || reported.isEmpty() && shown.listed.isEmpty();
+        shown.isOpen = isKnown
+                || reported.isEmpty() && shown.listed.isEmpty() && !isNothing(name);
         for (String setting : reported) {
             if (!setting.startsWith("touch:") && !refuses(name, setting)) shown.has.add(setting);
         }
@@ -259,6 +284,7 @@ final class Models {
             if (isPossible && !shown.has.contains(setting)) shown.offer.add(setting);
         }
         for (String extra : EXTRA_KEYS) if (!shown.extras.contains(extra)) shown.offer.add(extra);
+        if (isNothing(name)) shown.offer.clear(); // they can't be asked for anything else
         for (String setting : shown.offer) {
             if (!trying.contains(setting)) continue;
             shown.trying.add(setting);
@@ -284,6 +310,7 @@ final class Models {
             levels.retainAll(table.write.keySet());
             return levels;
         }
+        if (isNothing(name)) return nothingLevels(product);
         if (has(OTHER_NOISE, name)) return Collections.emptyList();
         if (has(ONE_LEVEL, name)) return Collections.singletonList("ANC_MAX");
         return has(NO_SMART, name) ? LEVELS.subList(0, 3) : LEVELS;
@@ -293,6 +320,7 @@ final class Models {
     static String nearest(String name, String product, String mode) {
         List<String> levels = noiseLevels(name, product);
         if (levels.isEmpty()) return null;
-        return !mode.startsWith("ANC_") || levels.contains(mode) ? mode : "ANC_MAX";
+        if (!mode.startsWith("ANC_") || levels.contains(mode)) return mode;
+        return levels.contains("ANC_MAX") ? "ANC_MAX" : levels.get(0);
     }
 }

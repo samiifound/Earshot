@@ -33,6 +33,8 @@ final class Link {
             UUID.fromString("0000079A-D102-11E1-9B23-00025B00A5A5");
     private static final UUID SERIAL_SERVICE = // what many realme buds use
             UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private static final UUID NOTHING_SERVICE = // CMF and Nothing
+            UUID.fromString("AEAC4A03-DFF5-498F-843A-34487CF133EB");
     private static final int STUCK_TRIES = 4; // failed ones in a row, while the phone is connected
     private static final int[] QUICK_RETRIES = {500, 1000, 2000}; // ms, while the phone is connected
     private static final int GREETING_TIME = 300; // ms for an answer, before going on without it
@@ -68,7 +70,7 @@ final class Link {
     private static final int MOST_ANSWERS = 6; // of one kind, in a report
     private static final int MOST_CHANGES = 20;
 
-    final Protocol protocol = new Protocol();
+    volatile Protocol protocol = new Protocol(); // the language of these buds
     private final BluetoothAdapter adapter;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -241,6 +243,9 @@ final class Link {
         product = null;
         model = Models.isSupported(device.getName()) ? device.getName() : null;
         tries.clear();
+        boolean isNothing = Models.isNothing(model);
+        protocol = isNothing ? new NothingProtocol() : new Protocol();
+        if (isNothing) return tryChannel(device, NOTHING_SERVICE, "control");
         boolean usesSerial = Models.usesSerial(model);
         boolean serialFirst = usesSerial && "serial".equals(listener.lastChannel());
         if (serialFirst && tryChannel(device, SERIAL_SERVICE, "serial")) return true;
@@ -324,6 +329,16 @@ final class Link {
         }
         // The number decides how the next answers are read.
         if (!isKnown()) ask(protocol.askProduct(), Protocol.PRODUCT);
+        if (Models.isNothing(model)) { // only ask for what this model has
+            if (!Models.noiseLevels(model, product).isEmpty()) send(protocol.askNoise());
+            for (String name : Features.of(product)) {
+                byte[] question = protocol.askSwitch(name);
+                if (question == null) continue;
+                pause(100);
+                send(question);
+            }
+            return;
+        }
         byte[][] questions = {
             protocol.askNoise(),
             protocol.askWorn(),
@@ -442,7 +457,7 @@ final class Link {
         new Thread("earbuds") {
             @Override
             public void run() {
-                Protocol.Reader reader = new Protocol.Reader();
+                Protocol.Reader reader = protocol.reader();
                 byte[] buffer = new byte[512];
                 try {
                     InputStream in = source.getInputStream();
@@ -498,7 +513,7 @@ final class Link {
     /** Puts the noise mode of OPPO and OnePlus buds into the app's own terms. */
     private void readNoise(Protocol.Message message) {
         Models.NoiseTable table = Models.noiseTable(product);
-        if (table == null && !Models.noiseLevels(model, null).isEmpty()) return; // a realme model
+        if (table == null && !Models.noiseLevels(model, product).isEmpty()) return; // realme or CMF
         message.values.remove("ancMode");
         message.values.remove("ancCycleMask");
         if (table == null) return;
@@ -514,6 +529,7 @@ final class Link {
     boolean send(byte[] message) {
         BluetoothSocket current = socket;
         if (current == null) return false;
+        if (message.length == 0) return true; // a question these buds don't know
         try {
             current.getOutputStream().write(message);
             return true;
@@ -536,6 +552,7 @@ final class Link {
     }
 
     private Protocol.Message ask(byte[] message, int answer, int patience) {
+        if (message.length == 0) return null;
         answers.clear();
         awaited = answer;
         try {
