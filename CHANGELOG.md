@@ -2,6 +2,13 @@
 
 Both apps share one version number.
 
+## 4.0.1
+
+- Both apps show your earbuds sooner after they connect, and try again faster if the first try fails
+- The Windows app opens without first searching for your earbuds
+- The Android app closed by itself on some phones as soon as it was opened
+- On Windows, a Bluetooth service could be taken for the earbuds if Windows didn't list them yet
+
 ## 4.0.0
 
 **New**

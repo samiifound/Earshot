@@ -75,7 +75,7 @@ def main():
         return
 
     transport = BluetoothTransport()
-    transport.auto_detect_device()
+    transport.choose()
     transport.link_state = lambda: bluetooth_link_state(transport.target_mac)
     walk_lock = WalkAwayLock(link_state=transport.link_state)
 

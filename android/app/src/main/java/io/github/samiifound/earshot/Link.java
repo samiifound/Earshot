@@ -33,7 +33,9 @@ final class Link {
             UUID.fromString("0000079A-D102-11E1-9B23-00025B00A5A5");
     private static final UUID SERIAL_SERVICE = // what many realme buds use
             UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
-    private static final int STUCK_TRIES = 2; // failed ones in a row, while the phone is connected
+    private static final int STUCK_TRIES = 4; // failed ones in a row, while the phone is connected
+    private static final int[] QUICK_RETRIES = {500, 1000, 2000}; // ms, while the phone is connected
+    private static final int GREETING_TIME = 300; // ms for an answer, before going on without it
     private static final int[] RETRY_SECONDS = {3, 6, 12, 24, 45, 60};
 
     interface Listener {
@@ -49,6 +51,11 @@ final class Link {
 
         /** Whether to keep trying after the usual attempts, because the app is open. */
         boolean isWaiting();
+
+        /** The channel that worked last time, or null. */
+        String lastChannel();
+
+        void onChannel(String name);
     }
 
     /** Something to do on the background thread, with the result handed back on the main one. */
@@ -127,33 +134,45 @@ final class Link {
     /** Tries again in a moment, unless {@link #rest} is called first. */
     synchronized void wakeSoon() {
         attempts = 0;
-        schedule(RETRY_SECONDS[0]);
+        schedule(RETRY_SECONDS[0] * 1000);
     }
 
     synchronized void rest() {
         if (next != null) next.cancel(false);
+        next = null;
     }
 
-    private synchronized void schedule(int seconds) {
+    private synchronized void schedule(int milliseconds) {
         if (next != null) next.cancel(false);
         next = worker.schedule(new Runnable() {
             @Override
             public void run() {
                 attempt();
             }
-        }, seconds, TimeUnit.SECONDS);
+        }, milliseconds, TimeUnit.MILLISECONDS);
     }
 
     private void attempt() {
         if (connected || !listener.mayConnect()) return;
+        Future<?> current;
+        synchronized (this) {
+            current = next;
+        }
         boolean done = connect();
         noteResult(done);
-        if (done) return;
         synchronized (this) {
+            if (done) { // but it can have been lost again, before anyone asked for another try
+                if (!connected && next == current && current != null) schedule(RETRY_SECONDS[0] * 1000);
+                return;
+            }
+            if (failed > 0 && failed <= QUICK_RETRIES.length) { // they have only just arrived
+                schedule(QUICK_RETRIES[failed - 1]);
+                return;
+            }
             if (attempts >= RETRY_SECONDS.length && !listener.isWaiting()) return;
             int wait = RETRY_SECONDS[Math.min(attempts, RETRY_SECONDS.length - 1)];
             attempts++;
-            schedule(wait);
+            schedule(wait * 1000);
         }
     }
 
@@ -222,8 +241,11 @@ final class Link {
         product = null;
         model = Models.isSupported(device.getName()) ? device.getName() : null;
         tries.clear();
+        boolean usesSerial = Models.usesSerial(model);
+        boolean serialFirst = usesSerial && "serial".equals(listener.lastChannel());
+        if (serialFirst && tryChannel(device, SERIAL_SERVICE, "serial")) return true;
         if (tryChannel(device, CONTROL_SERVICE, "control")) return true;
-        return Models.usesSerial(model) && tryChannel(device, SERIAL_SERVICE, "serial");
+        return usesSerial && !serialFirst && tryChannel(device, SERIAL_SERVICE, "serial");
     }
 
     private boolean tryChannel(BluetoothDevice device, UUID service, String name) {
@@ -240,24 +262,29 @@ final class Link {
         address = device.getAddress();
         startReading(opened);
         // Something else may be listening on a general channel, so there the buds have to answer.
-        if (service.equals(SERIAL_SERVICE) && ask(protocol.hello(), Protocol.ABILITIES) == null) {
+        boolean mustAnswer = service.equals(SERIAL_SERVICE);
+        if (!sayHello(mustAnswer ? 1500 : GREETING_TIME) && mustAnswer) {
             tries.add(name + ": no answer");
             leave(opened);
             return false;
         }
-        connected = true;
-        if (!greet()) {
-            tries.add(name + ": lost");
-            return false;
+        synchronized (this) {
+            connected = socket == opened; // or it was lost meanwhile
         }
-        tries.add(name + ": connected");
-        main.post(new Runnable() {
-            @Override
-            public void run() {
-                if (connected) listener.onLink(true);
-            }
-        });
-        return true;
+        if (connected) {
+            listener.onChannel(name);
+            main.post(new Runnable() { // the app doesn't have to wait for all the answers
+                @Override
+                public void run() {
+                    if (connected) listener.onLink(true);
+                }
+            });
+            askEverything();
+            tries.add(name + (connected ? ": connected" : ": lost"));
+            return true;
+        }
+        tries.add(name + ": lost");
+        return false;
     }
 
     /** Closes a channel that turned out to be the wrong one. The app never heard of it. */
@@ -283,20 +310,23 @@ final class Link {
         }
     }
 
-    /** Says hello, then asks for everything the app shows. */
-    private boolean greet() {
-        byte[][] first = {protocol.hello(), protocol.auth()};
-        for (byte[] message : first) {
-            pause(300);
-            send(message);
+    /** Whether they answer. Right after connecting, they can miss the first one. */
+    private boolean sayHello(int patience) {
+        return ask(protocol.hello(), Protocol.ABILITIES, GREETING_TIME) != null
+                || ask(protocol.hello(), Protocol.ABILITIES, patience) != null;
+    }
+
+    /** Asks for all that the app shows, the battery first. */
+    private void askEverything() {
+        send(protocol.auth());
+        if (ask(protocol.askBattery(), Protocol.BATTERY, GREETING_TIME) == null) {
+            send(protocol.askBattery()); // the token may have kept them busy
         }
-        pause(300);
         // The number decides how the next answers are read.
         if (!isKnown()) ask(protocol.askProduct(), Protocol.PRODUCT);
         byte[][] questions = {
             protocol.askNoise(),
             protocol.askWorn(),
-            protocol.askBattery(),
             protocol.askGestures(!isKnown()),
             protocol.askNoiseCycle(),
             protocol.askFeatures(),
@@ -310,7 +340,6 @@ final class Link {
             send(question);
             if (!isKnown()) pause(50); // some buds take only one question at a time
         }
-        return connected;
     }
 
     private static void pause(long milliseconds) {
@@ -503,10 +532,14 @@ final class Link {
 
     /** Sends a message and waits for its answer, or null. Only for jobs on the background thread. */
     Protocol.Message ask(byte[] message, int answer) {
+        return ask(message, answer, 1500);
+    }
+
+    private Protocol.Message ask(byte[] message, int answer, int patience) {
         answers.clear();
         awaited = answer;
         try {
-            return send(message) ? answers.poll(1500, TimeUnit.MILLISECONDS) : null;
+            return send(message) ? answers.poll(patience, TimeUnit.MILLISECONDS) : null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;

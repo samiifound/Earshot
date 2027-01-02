@@ -21,19 +21,10 @@
   const video = $("scan-video");
   const canvas = document.createElement("canvas");
   const picture = canvas.getContext("2d", { willReadFrequently: true });
-  const native = window.BarcodeDetector && makeDetector();
   let stream = null;
   let timer = 0;
   let looks = 0;
   let exposure = null; // { track, min, max, step, value } if the camera lets us
-
-  function makeDetector() {
-    try {
-      return new window.BarcodeDetector({ formats: ["qr_code"] });
-    } catch {
-      return null;
-    }
-  }
 
   function closeScanner() {
     if (!modal.classList.contains("open")) return false;
@@ -101,20 +92,13 @@
     return window.jsQR(data, size, size, { inversionAttempts: "dontInvert" })?.data;
   }
 
-  async function look(onCode) {
-    const camera = stream;
+  function look(onCode) {
+    if (!stream) return; // closed meanwhile
     let text = null;
     if (video.videoWidth) {
       text = read();
-      if (!text && native) {
-        text = await native.detect(video).then(
-          (found) => found[0]?.rawValue,
-          () => null,
-        );
-      }
       looks += 1;
     }
-    if (!camera || camera !== stream) return; // closed meanwhile
     const code = /^EARSHOT:(\w{16})$/.exec(text ?? "")?.[1];
     if (code) {
       navigator.vibrate?.(30);

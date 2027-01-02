@@ -22,7 +22,7 @@ WSAEWOULDBLOCK, WSAETIMEDOUT = 10035, 10060
 CONTROL_SERVICE = uuid.UUID("0000079A-D102-11E1-9B23-00025B00A5A5")
 SERIAL_SERVICE = uuid.UUID("00001101-0000-1000-8000-00805F9B34FB")  # what many realme buds use
 
-CHOOSE_EVERY = 3  # looks, while nothing is connected
+CHOOSE_SECONDS = 3  # between looks at the paired buds, while nothing is connected
 MOST_ANSWERS, MOST_CHANGES = 6, 20  # what a report keeps
 PRIVATE = (0x0112, 0x8112)  # answers that name other devices, so they stay out of reports
 
@@ -31,11 +31,13 @@ FILE = "earbuds.json"  # where they were last found, for when Windows can't be a
 CHECK_SECONDS = 5
 BATTERY_EVERY = 24  # checks between battery questions; the buds also report changes themselves
 LOOK_SECONDS = 1  # between questions to Windows, which cost nothing over the air
-FIRST_RETRY, LONGEST_RETRY = 10, 60
+ARRIVAL_LOOK_SECONDS = 0.3  # the same while nothing is connected, to notice them at once
+GREETING_SECONDS = 0.3  # for an answer, before going on without it
+RETRIES = (10, 20, 40, 60)  # seconds to wait after each failed try; the last one repeats
 WATCHED_RETRY = 10  # while someone is looking at the app
 # While Windows is connected already, and only the control channel is missing
-LINKED_RETRY, LONGEST_LINKED_RETRY = 3, 15
-STUCK_TRIES = 2  # failed ones in a row, while Windows is connected
+LINKED_RETRIES = (0.5, 1, 2, 3, 6, 12, 15)
+STUCK_TRIES = 4  # failed ones in a row, while Windows is connected
 GONE_LOOKS = 2  # in a row, before Windows is believed
 CONTROLS = (
     "in_ear",
@@ -96,7 +98,7 @@ class BluetoothTransport:
         self.heard: dict[int, list[bytes]] = {}  # the answers to each question, for a report
         self.changes: list[str] = []  # the settings someone tried and the answers, for a report
         self.tries: list[str] = []  # what happened on the way to a connection, for a report
-        self.service: str | None = None
+        self.service: str | None = last.get("service")  # the channel that worked last
         self.stuck = False  # connected to this PC, but they don't let Earshot in
         self._failed = 0
         self._announced = False  # the rest of the app knows about this connection
@@ -165,8 +167,8 @@ class BluetoothTransport:
             print(f"[Bluetooth] Couldn't look up the earbuds: {exc}")
             return
         named = [line for line in output.splitlines() if re.search("buds|realme", line, re.I)]
-        if not self.choose() and (mac := re.search(r"\b[0-9A-F]{12}\b", "\n".join(named), re.I)):
-            self.target_mac = ":".join(re.findall("..", mac.group().upper()))
+        if not self.choose() and (mac := re.search(r"DEV_([0-9A-F]{12})", "\n".join(named), re.I)):
+            self.target_mac = ":".join(re.findall("..", mac.group(1).upper()))
         digits = (self.target_mac or "").replace(":", "") or "none"
         own = [line for line in output.splitlines() if digits in line.upper()]
         if port := re.search(r"COM\d+", "\n".join(own or named)):
@@ -183,7 +185,7 @@ class BluetoothTransport:
             if buds.address != self.target_mac:
                 self.com_port = None  # it belonged to the other pair
                 self.reported, self.lacking = set(), set()
-                self.product = None
+                self.product = self.service = None
             self.target_mac, self.model = buds.address, buds.name
             self._save()
             self.on_model_change()
@@ -197,6 +199,7 @@ class BluetoothTransport:
                 "port": self.com_port,
                 "model": self.model,
                 "product": self.product,
+                "service": self.service,
                 "reported": sorted(self.reported),
                 "lacking": sorted(self.lacking),
             },
@@ -209,6 +212,7 @@ class BluetoothTransport:
 
     def start(self):
         self._running = True
+        threading.Thread(target=self.auto_detect_device, daemon=True).start()
         threading.Thread(target=self._keep_connected, daemon=True).start()
 
     def stop(self):
@@ -223,11 +227,19 @@ class BluetoothTransport:
             if not any(self._try(name, opener) for name, opener in self._ways()):
                 self._note_failure()
                 return False
-            print(f"[Bluetooth] Connected to {self.model} by {self.service}")
-            self._failed, self.stuck = 0, False
-            self._announced = True
-            self.on_state_change(True)
             return True
+
+    def _announce(self, service: str):
+        """Tells the rest of the app, which doesn't have to wait for all the answers."""
+        if not self._connected:
+            return
+        print(f"[Bluetooth] Connected to {self.model} by {service}")
+        if service != self.service:
+            self.service = service
+            self._save()
+        self._failed, self.stuck = 0, False
+        self._announced = True
+        self.on_state_change(True)
 
     def _note_failure(self):
         self._failed = self._failed + 1 if self.link_state() == "connected" else 0
@@ -237,11 +249,12 @@ class BluetoothTransport:
             self.on_model_change()
 
     def _ways(self) -> list[tuple[str, Callable[[], bool]]]:
-        """The channels to try. A Buds Air 7 always uses the first one."""
+        """The channels to try, the one that worked last time first."""
         ways = [("control", lambda: self._open_socket(CONTROL_SERVICE))]
         if models.uses_serial(self.model):
             ways.append(("serial", lambda: self._open_socket(SERIAL_SERVICE)))
-        return [*ways, ("port", self._open_serial)]
+        ways.append(("port", self._open_serial))
+        return sorted(ways, key=lambda way: way[0] != self.service)
 
     def _try(self, name: str, opener: Callable[[], bool]) -> bool:
         if not opener():
@@ -249,18 +262,17 @@ class BluetoothTransport:
             return False
         self._connected = True
         self._link_seen, self._gone_looks = False, 0
-        self.service = name
         self.heard.clear()
         self._undock()
         threading.Thread(target=self._read_loop, daemon=True).start()
         # Something else may be listening on a general channel, so there the buds have to answer.
-        if name != "control" and not self._ask(
-            self.protocol.build_hello(), self.protocol.RSP_HELLO, 2.5
-        ):
+        must_answer = name != "control"
+        if not self._say_hello(2.5 if must_answer else GREETING_SECONDS) and must_answer:
             self.tries.append(f"{name}: no answer")
             self.disconnect()
             return False
-        self._greet()
+        self._announce(name)
+        self._ask_everything()
         self.tries.append(f"{name}: {'connected' if self._connected else 'lost'}")
         return self._connected
 
@@ -312,18 +324,22 @@ class BluetoothTransport:
             return False
         return True
 
-    def _greet(self):
-        """Says hello, then asks for everything the app shows."""
-        for message in (self.protocol.build_hello(), self.protocol.build_auth_token()):
-            time.sleep(0.3)
-            self._send_raw(message)
-        time.sleep(0.3)
+    def _say_hello(self, patience: float) -> bool:
+        """True if they answer. Right after connecting, they can miss the first one."""
+        hello = self.protocol.build_hello(), self.protocol.RSP_HELLO
+        return bool(self._ask(*hello, GREETING_SECONDS) or self._ask(*hello, patience))
+
+    def _ask_everything(self):
+        """Asks for all that the app shows, the battery first."""
+        self._send_raw(self.protocol.build_auth_token())
+        battery = self.protocol.build_query_battery()
+        if not self._ask(battery, self.protocol.RSP_QUERY_BATTERY, GREETING_SECONDS):
+            self._send_raw(battery)  # the token may have kept them busy
         if not self.is_known:  # the number decides how the next answers are read
             self._ask(self.protocol.build_query_product(), self.protocol.RSP_QUERY_PRODUCT)
         for message in (
             self.protocol.build_query_anc(),
             self.protocol.build_query_worn(),
-            self.protocol.build_query_battery(),
             self.protocol.build_query_gestures(not self.is_known),
             self.protocol.build_query_anc_cycle(),
             self.protocol.build_query_features(),
@@ -338,8 +354,8 @@ class BluetoothTransport:
                 time.sleep(0.05)  # some buds take only one question at a time
 
     def _keep_connected(self):
-        looks = retry_after = 0
-        next_retry = 0.0
+        looks = tries = 0
+        next_retry = next_choice = 0.0
         was_linked = False
         while self._running:
             link = self.link_state()
@@ -353,23 +369,24 @@ class BluetoothTransport:
                     if looks % CHECK_SECONDS == 0:
                         self._check(looks // CHECK_SECONDS)
             else:
-                looks += 1
-                if looks % CHOOSE_EVERY == 0:
+                if time.monotonic() >= next_choice:
                     self.choose()
-                if linked and not was_linked:  # they have just arrived
-                    next_retry, retry_after = 0.0, 0
+                    next_choice = time.monotonic() + CHOOSE_SECONDS
+                if linked != was_linked:
+                    tries = 0
+                    if linked:  # they have just arrived
+                        next_retry = 0.0
                 if self.is_watched():
                     next_retry = min(next_retry, time.monotonic() + WATCHED_RETRY)
                 if time.monotonic() >= next_retry:
                     if self.connect():
-                        looks = retry_after = 0
+                        looks = tries = 0
                     else:
-                        first = LINKED_RETRY if linked else FIRST_RETRY
-                        longest = LONGEST_LINKED_RETRY if linked else LONGEST_RETRY
-                        retry_after = min(longest, max(first, retry_after * 2))
-                        next_retry = time.monotonic() + retry_after
+                        waits = LINKED_RETRIES if linked else RETRIES
+                        next_retry = time.monotonic() + waits[min(tries, len(waits) - 1)]
+                        tries += 1
             was_linked = linked
-            time.sleep(LOOK_SECONDS)
+            time.sleep(LOOK_SECONDS if self._connected else ARRIVAL_LOOK_SECONDS)
 
     def _is_gone(self, link: str) -> bool:
         """A socket can outlive the radio link, so Windows is asked too.

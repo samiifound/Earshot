@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Earshot</string>
-    <string name="version">4.0.0</string>
+    <string name="version">4.0.1</string>
     <string name="website">https://github.com/samiifound/Earshot</string>
     <string name="maker_email">samiulhoda05@gmail.com</string>
     <string name="report_subject">Earshot report: %1$s</string>

@@ -376,6 +376,16 @@ public class EarshotApp extends Application implements Link.Listener {
         return open;
     }
 
+    @Override
+    public String lastChannel() {
+        return saved.getString("channel", null);
+    }
+
+    @Override
+    public void onChannel(String name) {
+        if (!name.equals(lastChannel())) saved.edit().putString("channel", name).apply();
+    }
+
     void connect() {
         if (!connected && !broken) link.wake();
     }
