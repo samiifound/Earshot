@@ -3,7 +3,7 @@
 (() => {
   const app = window.BudsApp;
   const { $, api, state, makeBuds } = app;
-  const BRANDS = ["realme", "OnePlus", "OPPO"];
+  const BRANDS = ["realme", "OnePlus", "OPPO", "CMF"];
   const DOTS = 4; // colours that fit in a row
 
   const list = $("look-list");

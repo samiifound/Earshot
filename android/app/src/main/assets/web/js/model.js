@@ -15,6 +15,7 @@
     return has(key) && (state[key] != null || trying.includes(key) || listed.includes(key));
   };
   const hasNoise = () => state.model.levels.length > 0 && has("ancMode");
+  const isHeadphones = () => /headphone/i.test(state.model.name ?? "");
   const rowOf = (id) => $(id).closest(".row");
 
   // Settings every model shows until it has said what it has. The rest hide by themselves.
@@ -51,9 +52,14 @@
     $("listen-kinds").parentElement.hidden = !hasNoise();
     const { known, levels, name, codec, product } = state.model;
     document.body.classList.toggle("has-no-colors", !app.shapeFor(state));
-    const isNeckband = !!product?.startsWith("05"); // these have no case
-    $("lane-case").hidden = isNeckband;
-    $("details-case-firmware").closest(".row").hidden = isNeckband;
+    const isWhole = isHeadphones(); // one battery, and maybe nothing to control on the outside
+    const isAlone = !!product?.startsWith("05") || isWhole; // neckbands have no case either
+    $("lane-case").hidden = isAlone;
+    $("lane-right").hidden = isWhole;
+    $("lane-left").querySelector(".lane-name").textContent = isWhole ? "Level" : "Left";
+    document.querySelector('.nav-item[data-page="device_controls"]').hidden =
+      isWhole && !has("gestures") && !has("inEar");
+    $("details-case-firmware").closest(".row").hidden = isAlone;
     Object.entries(ROWS).forEach(([id, key]) => (rowOf(id).hidden = !has(key)));
     Object.entries(LATE_ROWS).forEach(([id, key]) => {
       $(id).hidden = !shows(key);
@@ -99,5 +105,5 @@
     app.showToast(copied ? "No email app found. The report is copied." : "No email app found.");
   });
 
-  Object.assign(app, { has, shows, hasTouch, hasNoise, renderModel });
+  Object.assign(app, { has, shows, hasTouch, hasNoise, isHeadphones, renderModel });
 })();

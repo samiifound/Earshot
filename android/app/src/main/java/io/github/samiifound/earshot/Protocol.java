@@ -15,7 +15,7 @@ import java.util.Set;
  * <p>A message: AA | length | 00 00 | command (2) | sequence | payload length (2) | payload. Numbers
  * are little-endian. The length counts everything after itself.
  */
-final class Protocol {
+class Protocol {
     static final int SYNC = 0xAA;
 
     static final int HELLO = 0x0100;
@@ -136,7 +136,8 @@ final class Protocol {
 
         /** The product id of the earbuds, or null if this isn't that answer. */
         String product() {
-            if (command != PRODUCT || payload.length < 4 || payload[0] != 0) return null;
+            if (command != PRODUCT || payload.length < 3 || payload[0] != 0) return null;
+            if (payload.length == 3) return String.format("%02X%02X", payload[2], payload[1]);
             return String.format("%02X%02X%02X", payload[3], payload[2], payload[1]);
         }
 
@@ -266,6 +267,11 @@ final class Protocol {
         return build(ASK_FEATURES, payload);
     }
 
+    /** For buds with a question for each setting. Null for the others. */
+    byte[] askSwitch(String name) {
+        return null;
+    }
+
     byte[] askBeep() {
         return build(ASK_BEEP);
     }
@@ -370,8 +376,12 @@ final class Protocol {
 
     // Messages from the buds
 
+    Reader reader() {
+        return new Reader();
+    }
+
     /** Collects bytes as they arrive and hands out the messages that are complete. */
-    static final class Reader {
+    static class Reader {
         private byte[] pending = new byte[0];
 
         List<Message> add(byte[] received, int count) {
@@ -412,7 +422,7 @@ final class Protocol {
         }
     }
 
-    private static int at(byte[] data, int index) {
+    static int at(byte[] data, int index) {
         return data[index] & 0xFF;
     }
 

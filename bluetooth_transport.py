@@ -15,12 +15,14 @@ import models
 import paired_buds
 import settings
 from buds_protocol import ANCMode, BudsProtocol
+from nothing_protocol import NothingProtocol
 
 AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM = 32, 1, 3
 SOL_SOCKET, SO_SNDTIMEO, SO_RCVTIMEO = 0xFFFF, 0x1005, 0x1006
 WSAEWOULDBLOCK, WSAETIMEDOUT = 10035, 10060
 CONTROL_SERVICE = uuid.UUID("0000079A-D102-11E1-9B23-00025B00A5A5")
 SERIAL_SERVICE = uuid.UUID("00001101-0000-1000-8000-00805F9B34FB")  # what many realme buds use
+NOTHING_SERVICE = uuid.UUID("AEAC4A03-DFF5-498F-843A-34487CF133EB")  # CMF and Nothing
 
 CHOOSE_SECONDS = 3  # between looks at the paired buds, while nothing is connected
 MOST_ANSWERS, MOST_CHANGES = 6, 20  # what a report keeps
@@ -210,6 +212,11 @@ class BluetoothTransport:
         """A Buds Air 7, or buds whose own name Windows doesn't tell."""
         return not self.model or models.is_air_7(self.model)
 
+    @property
+    def is_nothing(self) -> bool:
+        """Made by CMF or Nothing, which speak another language."""
+        return models.is_nothing(self.model)
+
     def start(self):
         self._running = True
         threading.Thread(target=self.auto_detect_device, daemon=True).start()
@@ -224,6 +231,7 @@ class BluetoothTransport:
             if self._connected:
                 return True
             self.tries.clear()
+            self.protocol = NothingProtocol() if self.is_nothing else BudsProtocol()
             if not any(self._try(name, opener) for name, opener in self._ways()):
                 self._note_failure()
                 return False
@@ -250,6 +258,8 @@ class BluetoothTransport:
 
     def _ways(self) -> list[tuple[str, Callable[[], bool]]]:
         """The channels to try, the one that worked last time first."""
+        if self.is_nothing:
+            return [("control", lambda: self._open_socket(NOTHING_SERVICE))]
         ways = [("control", lambda: self._open_socket(CONTROL_SERVICE))]
         if models.uses_serial(self.model):
             ways.append(("serial", lambda: self._open_socket(SERIAL_SERVICE)))
@@ -337,6 +347,8 @@ class BluetoothTransport:
             self._send_raw(battery)  # the token may have kept them busy
         if not self.is_known:  # the number decides how the next answers are read
             self._ask(self.protocol.build_query_product(), self.protocol.RSP_QUERY_PRODUCT)
+        if self.is_nothing:
+            return self._ask_nothing()
         for message in (
             self.protocol.build_query_anc(),
             self.protocol.build_query_worn(),
@@ -352,6 +364,14 @@ class BluetoothTransport:
             self._send_raw(message)
             if not self.is_known:
                 time.sleep(0.05)  # some buds take only one question at a time
+
+    def _ask_nothing(self):
+        """These have a question for each setting. Only ask for what this model has."""
+        if models.noise_levels(self.model, self.product):
+            self._send_raw(self.protocol.build_query_anc())
+        for name in models.nothing_switches(self.product):
+            time.sleep(0.1)
+            self._send_raw(self.protocol.build_query_switch(name))
 
     def _keep_connected(self):
         looks = tries = 0
@@ -414,6 +434,8 @@ class BluetoothTransport:
     def _send_raw(self, data: bytes) -> bool:
         if not self._connected:
             return False
+        if not data:  # a question these buds don't know
+            return True
         try:
             if self._serial is not None:
                 self._serial.write(data)
@@ -445,6 +467,8 @@ class BluetoothTransport:
 
     def _ask(self, message: bytes, reply_cmd: int, timeout: float = 1.5) -> dict | None:
         """Sends a message and waits for the answer. Never call this from the read loop."""
+        if not message:
+            return None
         with self._ask_lock:
             self._reply_came.clear()
             self._reply = None
@@ -463,7 +487,7 @@ class BluetoothTransport:
             if not received:
                 time.sleep(0.05)
                 continue
-            frames, pending = BudsProtocol.parse_frames(pending + received)
+            frames, pending = self.protocol.parse_frames(pending + received)
             for frame in frames:
                 self._handle_frame(frame)
                 if frame["cmd"] == self._reply_cmd:
@@ -572,8 +596,8 @@ class BluetoothTransport:
     def _read_noise(self, frame: dict):
         """Puts the noise mode of OPPO and OnePlus buds into the app's own terms."""
         table = models.noise_table(self.product)
-        if table is None and models.noise_levels(self.model):
-            return  # a realme model
+        if table is None and models.noise_levels(self.model, self.product):
+            return  # a realme, CMF or Nothing model
         frame.pop("anc_mode", None)
         frame.pop("anc_cycle_mask", None)
         if table is None:
@@ -608,7 +632,7 @@ class BluetoothTransport:
             return False
         self.current_mode = mode
         self.on_mode_change(mode)
-        if table:
+        if table or self.is_nothing:
             self._send_raw(self.protocol.build_query_anc())
         return True
 
@@ -710,7 +734,13 @@ class BluetoothTransport:
                 self._controls[name] = enabled
                 return True
             return False
-        return self._set_checked(name, enabled, message, self.protocol.RSP_ACK_FEATURE)
+        if not self._set_checked(name, enabled, message, self.protocol.RSP_ACK_FEATURE):
+            return False
+        if self.is_nothing:  # they say yes to settings they don't have, so read it back
+            question = self.protocol.build_query_switch(name)
+            stored = self._ask(question, self.protocol.RSP_QUERY_FEATURES)
+            return stored is None or stored.get(name) == enabled
+        return True
 
     def set_beep_volume(self, level: int) -> bool:
         message = self.protocol.build_set_beep(level)

@@ -58,6 +58,7 @@
   };
 
   const VERTEX = `
+    invariant gl_Position; // or some graphics chips leave holes between the two passes of drawParts
     attribute vec3 position, normal;
     attribute vec2 extra; // shade from nearby parts, material
     uniform mat3 turn;
@@ -410,7 +411,9 @@
   // The Buds Air 7 come with the app. The others are added when they are needed.
   // tilt: how far from above the case is seen, like in its product photo.
   // dock: how a bud lies in the case. float: where it hangs over the open case, as seen on screen.
+  //       dock.left: the same for the left one, if it isn't the mirror image.
   // small: the size of the earpieces next to a whole neckband.
+  // single: headphones, which are one piece without a case. Their size next to that of earbuds.
   // lift: what stays in the middle, with the lid closed and open. spot: see the shader.
   const GOLD = [0.9, 0.68, 0.38];
   const MODELS = {
@@ -566,9 +569,31 @@
 
       Object.entries(buds).forEach(([side, b]) => {
         if (b.alpha < 0.004) return;
+        if (model.single) {
+          if (side !== (only ?? "right")) return;
+          gl.uniform2fv(kit.at.taps, b.taps);
+          gl.uniform1f(kit.at.held, b.held);
+          const yaw = b.spin + now.px * 24 - 40 - 150 * (1 - b.rise); // turns into view
+          const pitch = 6 + now.py * 12;
+          kit.drawParts([
+            [
+              kit.bud,
+              {
+                turn: rotation(yaw * DEG, pitch * DEG, 0),
+                place: [only ? b.x : 0, 0, 0],
+                pivot: [0, 3, 0],
+                size: (b.size * model.single * scale) / zoom,
+                mirror: 1,
+                alpha: b.alpha,
+              },
+            ],
+          ]);
+          return;
+        }
         // From lying in the case, up and out, then round to face the viewer.
         const out = ease(0.12, 1, b.rise);
-        const dock = [DOCK.place[0] * b.sign, DOCK.place[1], DOCK.place[2]];
+        const other = side === "left" && DOCK.left;
+        const dock = other ? other.place : [DOCK.place[0] * b.sign, DOCK.place[1], DOCK.place[2]];
         const [fx, fy, fz] = transform(rotation(0, -TILT * DEG, 0), model.float[side]); // as seen on screen
         const over = [
           mix(dock[0], fx, ease(0.3, 1, b.rise)),
@@ -580,7 +605,7 @@
         const yaw = mix(DOCK.yaw * b.sign, turned, out);
         const pitch = mix(DOCK.pitch, b.pitch + now.py * 12 + b.press * 5 - tilt, out);
         const own = rotation(yaw * DEG, pitch * DEG, b.lean * out * DEG);
-        const swing = rotation(DOCK.swing * b.sign * (1 - out) * DEG, 0, 0);
+        const swing = rotation((other ? other.swing : DOCK.swing * b.sign) * (1 - out) * DEG, 0, 0);
         gl.uniform2fv(kit.at.taps, b.taps);
         gl.uniform1f(kit.at.held, b.held);
         const pose = {

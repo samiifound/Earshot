@@ -631,9 +631,11 @@ public class EarshotApp extends Application implements Link.Listener {
                 if (table == null) {
                     Protocol.Message answer =
                             link.ask(link.protocol.setNoise(next), Protocol.NOISE_SET);
-                    if (answer == null || !answer.isRefusal()) return true;
-                    link.send(link.protocol.askNoise());
-                    return false;
+                    boolean refused = answer != null && answer.isRefusal();
+                    if (refused || Models.isNothing(link.model())) {
+                        link.send(link.protocol.askNoise());
+                    }
+                    return !refused;
                 }
                 // They refuse it while no bud is in an ear, and may choose another level themselves.
                 byte[] message = link.protocol.setNoiseMask(table.maskFor(next));
@@ -674,6 +676,13 @@ public class EarshotApp extends Application implements Link.Listener {
         change(name, on, link.protocol.setSwitch(name, on), answer, done);
     }
 
+    /** CMF and Nothing say yes to settings they don't have, so those are read back. */
+    private boolean isStored(String name, Object value) {
+        byte[] question = link.protocol.askSwitch(name);
+        Protocol.Message stored = question == null ? null : link.ask(question, Protocol.FEATURES);
+        return stored == null || value.equals(stored.values.get(name));
+    }
+
     /** Sends a setting. Other models than the Buds Air 7 can refuse it. */
     private void change(final String name, final Object value, final byte[] message,
             final int answerTo, final Done done) {
@@ -683,7 +692,7 @@ public class EarshotApp extends Application implements Link.Listener {
                 if (isKnownModel() && !Models.EXTRA_KEYS.contains(name)) return link.send(message);
                 Protocol.Message answer = link.ask(message, answerTo);
                 link.noteChange(name, value, answer);
-                if (answer == null || !answer.isRefusal()) return true;
+                if (answer == null || !answer.isRefusal()) return isStored(name, value);
                 if (answer.payload[0] == DOES_NOT_KNOW) forget(name);
                 return false;
             }

@@ -179,7 +179,7 @@
     },
     stuck: {
       title: "Can't reach your buds",
-      text: "They are connected, but another app may be using them. Close realme Link, then try again.",
+      text: "They are connected, but another app may be using them. Close realme Link or Nothing X, then try again.",
       button: "Try again",
     },
     unsupported: { title: "No Bluetooth", text: "This device can't connect to earbuds." },
@@ -239,7 +239,9 @@
           : buds.length === 1
             ? `${b.left != null ? "Left" : "Right"} earbud only`
             : b.left === b.right
-              ? "Both earbuds"
+              ? app.isHeadphones()
+                ? "Headphones"
+                : "Both earbuds"
               : `${b.left < b.right ? "Left" : "Right"} earbud, the lower of the two`,
     );
 
@@ -762,7 +764,9 @@
     $("conn-count").textContent = here.length
       ? `Connected to ${here.length === 1 ? "one device" : `${here.length} devices`}`
       : state.connected
-        ? "Asking your buds..."
+        ? /\b(cmf|nothing)\b/i.test(state.model.name ?? "")
+          ? "Earshot can't ask this model which devices it is using."
+          : "Asking your buds..."
         : "Connect your buds to see which devices they are using.";
     const drawn = JSON.stringify(here.map((d) => [d.mac_hex, d.name]));
     if (map.dataset.drawn !== drawn || !here.length) {

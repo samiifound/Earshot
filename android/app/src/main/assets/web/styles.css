@@ -209,6 +209,10 @@ body {
     transform var(--t-page) var(--soft),
     opacity var(--t-state);
 }
+/* Headphones without anything to control have one button less. */
+.nav-pill:has(.nav-item[hidden]) .nav-glide {
+  width: calc((100% - 12px) / 3);
+}
 .nav-glide.is-shown {
   opacity: 1;
 }
